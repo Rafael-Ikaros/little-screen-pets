@@ -9,16 +9,17 @@ function uniform() {
     return randomState / 4294967296;
 }
 const context = vm.createContext({console, Uint8Array, Float32Array, Int16Array, ArrayBuffer, DataView, Math});
-vm.runInContext(fs.readFileSync(path.join(dir, 'ark-spine-runtime.js'), 'utf8'), context);
+vm.runInContext(fs.readFileSync(process.argv[4]==='--transitions' ? process.argv[5] : path.join(dir, 'ark-spine-runtime.js'), 'utf8'), context);
 const spine = context.spine;
 const battleView = ['Front','Back'].includes(process.argv[4]) ? process.argv[4] : null;
+const sampling = process.argv[4]==='--transitions';
 const mixed = process.argv[4] === '--mixed';
 const patrol = mixed && process.argv[5] === '--patrol';
 function loadRig(view) {
     const stem = path.join(__dirname, '../assets/eyja/patrol', view
         ? 'battle/' + view + '/char_1016_agoat2' : 'original/build_char_1016_agoat2');
-    const tex = fs.readFileSync(path.join(dir, view ? 'battle-' + view + '.rgba' : 'ark-walk.rgba'));
-    const side = Math.sqrt(tex.length / 4);
+    const tex = sampling ? null : fs.readFileSync(path.join(dir, view ? 'battle-' + view + '.rgba' : 'ark-walk.rgba'));
+    const side = sampling ? 1024 : Math.sqrt(tex.length / 4);
     const atlas = new spine.TextureAtlas(fs.readFileSync(stem + '.atlas', 'utf8'),
         () => new spine.FakeTexture({width: side, height: side}));
     const data = new spine.SkeletonBinary(new spine.AtlasAttachmentLoader(atlas))
@@ -430,6 +431,38 @@ function* patrolClips() {
     return clips;
 }
 
+// Capture constrained world joints AFTER the same cue/park pipeline as the pet.
+// Rigs with different proportions can retarget these without interpolating images.
+if (sampling) {
+    function* sequence(name) {
+        yield* canonical(0);
+        if(name==='SeatSequence' || name==='NapSequence') {
+            yield* cue('Sit',34);
+            yield* cue('Sit',96,1,'SwingFeet');
+            if(name==='NapSequence') yield* cue('Sit',176);
+            yield* cue('Sit',24);
+            yield* cue('Relax',17);
+        } else if(name==='GreetSequence') {
+            yield* cue('Interact',clipFrames('Interact'));
+        } else if(name==='StartWalk') {
+            yield* cue('Move',14);
+            return;
+        } else {
+            yield* cue('Relax',name==='LookSequence'?98:144,1,'Listen');
+        }
+        yield* park();
+    }
+    const samples={};
+    for(const name of ['SeatSequence','NapSequence','GreetSequence','LookSequence','ReadSequence','StartWalk']) {
+        samples[name]=Array.from(sequence(name),p=>({
+            origin:p.originY,
+            ...Object.fromEntries(actor.bones.filter(b=>/^F_(Face|Hip|[LR]_(Foot|Leg|Thigh))$/.test(b.data.name))
+                .map(b=>[b.data.name,[b.worldX,b.worldY,Math.atan2(b.c,b.a)*180/Math.PI]]))
+        }));
+    }
+    process.stdout.write(JSON.stringify(samples));
+    return;
+}
 const poses = patrol ? patrolClips() : battleView ? battle() : day();
 let result;
 while (!(result=poses.next()).done) {

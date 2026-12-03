@@ -108,7 +108,7 @@ def pose(frame,rest):
         legs.append([hip,knee,ankle,sole])
     head=(np.array(frame["F_Face"])-rest["F_Face"])
     hip=(np.array(frame["F_Hip"])-rest["F_Hip"])
-    return legs, [[hip[0]*.39,77+hip[1]*.42,hip[2]*.58],[head[0]*.39,134+head[1]*.42,head[2]*.85]]
+    return legs, [[hip[0]*.39,73+hip[1]*.42,hip[2]*.58],[head[0]*.39,134+head[1]*.42,head[2]*.85]]
 
 
 def rounded(values):
@@ -137,8 +137,9 @@ def build(motion):
         skin[name]={name+str(j):{"width":w,"height":h} for j in range(9)}
     for i,name in enumerate(("farContact","nearContact")):
         bones.append({"name":name,"parent":"root","x":neutral[i][-1][0],"y":neutral[i][-1][1]})
+    bones.append({"name":"stage","parent":"root"})
     animations={}
-    for action in ("Relax","Move","Turn","Interact","Sit"):
+    for action in ("Turn",*motion):
         sec=.70 if action=="Turn" else motion[action]["seconds"]
         count=round(sec*SIZE)
         bone_tracks={b["name"]:{} for b in bones[1:]}
@@ -148,8 +149,31 @@ def build(motion):
             u=n/count;t=round(u*sec,6)
             if action!="Turn":
                 frames=motion[action]["frames"]
-                idx=round(u*(len(frames)-1)) if n<count else 0
-                legs,upper=pose(frames[idx],ref)
+                transition="origin" in frames[0]
+                idx=round(u*(len(frames)-1)) if transition or n<count else 0
+                frame=frames[idx]
+                legs,upper=pose(frame,ref)
+                if transition:
+                    ground=min(leg[-1][1] for leg in neutral)+(frame["origin"]-216)*.79
+                    if action in ("SeatSequence","NapSequence"):
+                        hip_travel=ref["F_Hip"][1]-motion["Sit"]["frames"][0]["F_Hip"][1]
+                        hip_drop=ref["F_Hip"][1]-frame["F_Hip"][1]
+                        fold=np.clip(hip_drop/hip_travel,0,1)
+                        # Transfer support from floor to lid along Eyja's furniture-origin
+                        # curve. Applying it directly to a shorter rig made the hips bob.
+                        seat_progress=(216-frame["origin"])/48
+                        ground=min(leg[-1][1] for leg in neutral)-.42*hip_drop+(.42*hip_travel-48*.79)*seat_progress
+                        release=smooth((fold-.32)/.61)
+                        for leg,standing in zip(legs,neutral):
+                            knee=leg[1]
+                            leg[1]=(knee[0]+5*fold,knee[1]+8*fold)
+                            for j in (2,3):
+                                px,py=leg[j]
+                                # Hold the shoe until weight starts transferring to the seat.
+                                floor=ground+(10 if j==2 else 0)
+                                leg[j]=(standing[j][0]+release*(px-standing[j][0]),
+                                        max(floor,py+13*fold))
+                    bone_tracks["stage"].setdefault("translate",[]).append({"time":t,"y":round(ground,4)})
                 yaw=1
             else:
                 legs,upper=pose(ref,ref)

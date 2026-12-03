@@ -73,12 +73,82 @@ def load_art():
     for name,*rect in re.findall(pattern,(OUT/"rig.atlas").read_text()):
         x,y,w,h=map(int,rect)
         result[name]=atlas[y:y+h,x:x+w]
+    for step in range(1,17):
+        result[f"lid{step}"]=sleepy_eyes(result["head8"],step/16)
+    for name,im in list(result.items()):
+        if name.startswith(("head","lid")):
+            side=1 if name.startswith("lid") else int(name[-1])/8
+            result[name+"Front"]=front_locks(im,side)
     return result
 
 
-def paint(slot,p,art):
+def front_locks(im,side):
+    # Only the short, dark nape belongs behind the collar. Keep the cheek
+    # outline and the long locks on both sides in the foreground.
+    h,w=im.shape[:2]
+    u=np.arange(w)/w
+    left=.32+.15*side;right=.68+.08*side
+    border=.776-.065*((u-(left+right)/2)/((right-left)/2))**2
+    cut=(u>left)&(u<right)&(np.arange(h)[:,None]/h>border)
+    front=im.copy()
+    front[cut]=0
+    return front
+
+
+def sleepy_eyes(head,closure):
+    # Roll the existing lashes down over the iris. Work within each eye's
+    # silhouette so the fringe crossing the inner corner stays in front.
+    out=head.copy()
+    for xs,upper,lower,skin in [
+        ([69,75,84,94,102,109,112],[103,101,98,98,99,103,106],[104,114,121,123,122,114,106],(98,131)),
+        ([134,138,143,148,152,155],[106,101,99,98,97,99],[106,116,122,121,115,99],(143,128))
+    ]:
+        for x in range(xs[0],xs[-1]+1):
+            top=np.interp(x,xs,upper)
+            bottom=np.interp(x,xs,lower)
+            if bottom-top<1: continue
+            u=(x-xs[0])/(xs[-1]-xs[0])
+            closed_line=np.interp(u,[0,1],[upper[0],upper[-1]])+4.5*np.sin(np.pi*u)
+            lid=top+(closed_line-top)*closure
+            lower_lid=bottom+(closed_line-bottom)*closure
+            y=np.arange(int(np.ceil(top-1)),int(bottom)+1)
+            original=top+(y-lid)*(bottom-top)/max(.7,lower_lid-lid)
+            stripe=head[np.clip(np.rint(original).astype(int),0,head.shape[0]-1),x].copy()
+            stripe[(y<lid)|(y>=lower_lid)]=head[skin[1],skin[0]]
+            ink=np.clip(1-np.abs(y-lid)/(1+np.sin(np.pi*u)),0,1)*closure
+            stripe[:,:3]=stripe[:,:3]*(1-ink[:,None])+np.array([61,49,50])*ink[:,None]
+            out[y,x]=stripe
+    return out
+
+
+def neck(image,head,coat,side):
+    # Quad corners in Spine order (bottom-left, top-left, top-right, bottom-right).
+    # Join the underside of the jaw to the opening of the high collar, even
+    # when the head and coat rotate independently. side interpolates the views.
+    def at(quad,u,v):
+        return quad[1]+u*(quad[2]-quad[1])+v*(quad[0]-quad[1])
+    jaw=.50+.053*side
+    depth=.746-.025*side
+    a=at(head,jaw-.047,depth-.004)
+    b=at(head,jaw+.049,depth)
+    c=at(coat,.547,.026)
+    d=at(coat,.453,.026)
+    # A lowered chin may meet the collar; a reversed neck quad would paint over the face.
+    if (c[1]+d[1])<=(a[1]+b[1]): return
+    def fill(points,col):
+        cv2.fillConvexPoly(image,np.rint(np.array(points)*16).astype(np.int32),col,cv2.LINE_AA,4)
+    fill([a,b,c,d],(73,65,74))
+    aa=.90*a+.10*b;bb=.90*b+.10*a
+    cc=.90*c+.10*d;dd=.90*d+.10*c
+    fill([aa,bb,cc,dd],(174,183,211))
+    fill([.58*aa+.42*dd,.65*bb+.35*cc,cc,dd],(199,210,233))
+
+
+def paint(slot,p,art,front=False):
     name=slot["name"]
-    src=art[name.removesuffix("Back")]
+    lid=round(16*p.get("eyes",0))
+    key=f"lid{lid}" if lid and name=="head8" else name.removesuffix("Back")
+    src=art[key+("Front" if front else "")]
     v=np.float32(slot["verts"]).reshape(-1,2)
     v[:,0]=(p["x"]+p["heading"]*v[:,0])*S
     v[:,1]=(216+ground(p)-v[:,1])*S
@@ -114,7 +184,7 @@ def front_art():
         piece=crop[y:y+h,x:x+w].copy()
         piece[:,:,:3]=np.rint(piece[:,:,:3]*(piece[:,:,3:]/255))
         pieces.append(piece)
-    return pieces
+    return pieces+[front_locks(pieces[1],0)]
 
 
 def close_up(scene,bg,p,tick,pieces):
@@ -137,15 +207,25 @@ def close_up(scene,bg,p,tick,pieces):
     frontal=edge>=4
     image=cv2.warpAffine(bg if frontal else scene,camera,(240*S,240*S),borderMode=cv2.BORDER_REPLICATE)
     if frontal:
-        for piece,center,(w,h) in zip(pieces,centers,[(71,68),(85,94)]):
+        quads=[]
+        layers=[]
+        for piece,center,(w,h) in zip(pieces,[*centers,centers[1]],[(71,68),(85,94),(85,94)]):
             left,top=(center-np.array([w,h])/2)*S*zoom+shift
+            right=left+w*S*zoom; bottom=top+h*S*zoom
+            quads.append(np.array([(left,bottom),(left,top),(right,top),(right,bottom)]))
             matrix=np.array([[w*S*zoom/piece.shape[1],0,left],[0,h*S*zoom/piece.shape[0],top]])
             layer=cv2.warpAffine(piece,matrix,(240*S,240*S))
-            image=np.minimum(255,layer[:,:,:3]+image*(1-layer[:,:,3:]/255)).astype(np.uint8)
+            layers.append(layer)
+        def over(layer):
+            image[:]=np.minimum(255,layer[:,:,:3]+image*(1-layer[:,:,3:]/255)).astype(np.uint8)
+        over(layers[1])
+        neck(image,quads[1],quads[0],0)
+        over(layers[0])
+        over(layers[2])
     return image
 
 
-def render(path):
+def render(path,nap_preview=False):
     poses=json.loads(path.read_text())
     bg=cv2.imread(str(OUT.parent/"deck/art/deck.jpg"))
     bg=cv2.GaussianBlur(cv2.resize(bg,(240*S,240*S)),(5,5),1.1)
@@ -158,13 +238,23 @@ def render(path):
     writer=cv2.VideoWriter(str(OUT/"preview.webm"),cv2.VideoWriter_fourcc(*"VP90"),40,(240,240))
     if not writer.isOpened():
         raise RuntimeError("VP9 encoding unavailable")
+    nap_writer=None
+    if nap_preview:
+        start=next((n for n,p in enumerate(poses) if p["action"]=="Nap"),None)
+        if start is None:
+            raise ValueError("This seed has no seated nap to preview")
+        end=next((n for n in range(start,len(poses)) if poses[n]["action"]!="Nap"),len(poses))
+        window=range(max(0,start-68),min(len(poses),end+70))
+        nap_writer=cv2.VideoWriter(str(OUT/"nap-preview.webm"),cv2.VideoWriter_fourcc(*"VP90"),40,(240,240))
+        if not nap_writer.isOpened(): raise RuntimeError("Cannot open nap preview")
     previous=None
     slip=0.
     slips_y=0.
     for n,p in enumerate(poses):
         shadow=np.exp(-((x-p["x"])/27)**2-((y-216)/2.8)**2)*.33
         canvas=(bg*(1-shadow[:,:,None])).astype(np.uint8)
-        for i,slot in enumerate(p["slots"]):
+        for i in (0,1,3):  # legs, then the hair behind the neck
+            slot=p["slots"][i]
             crop,layer=paint(slot,p,art)
             canvas[crop]=np.minimum(255,layer[:,:,:3]+canvas[crop]*(1-layer[:,:,3:]/255)).astype(np.uint8)
             if i==p["stance"]:
@@ -178,6 +268,16 @@ def render(path):
                 slip=max(slip,delta[0]);slips_y=max(slips_y,delta[1])
         if p["stance"] is None:
             previous=None
+        quads=[]
+        for slot in p["slots"][-2:]:
+            v=np.array(slot["verts"]).reshape(4,2)
+            v[:,0]=(p["x"]+p["heading"]*v[:,0])*S
+            v[:,1]=(216+ground(p)-v[:,1])*S
+            quads.append(v)
+        neck(canvas,quads[1],quads[0],int(p["slots"][-1]["name"][-1])/8)
+        for i in (2,3):  # collar, then the face and front locks
+            crop,layer=paint(p["slots"][i],p,art,front=i==3)
+            canvas[crop]=np.minimum(255,layer[:,:,:3]+canvas[crop]*(1-layer[:,:,3:]/255)).astype(np.uint8)
         if "terminal" in p:
             terminal(canvas,p)
         if n and p["heading"]!=poses[n-1]["heading"]:
@@ -200,7 +300,11 @@ def render(path):
         if n==0:
             cv2.imwrite(str(OUT/"standing.png"),frame)
         writer.write(frame)
+        if nap_writer and n in window:
+            nap_writer.write(frame)
     writer.release()
+    if nap_writer:
+        nap_writer.release()
     cap=cv2.VideoCapture(str(OUT/"preview.webm"))
     actual=cap.get(cv2.CAP_PROP_FPS)
     count=sum(1 for _ in iter(lambda:cap.read()[0],False))
@@ -217,4 +321,6 @@ def render(path):
 if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("poses",type=Path)
-    render(p.parse_args().poses)
+    p.add_argument("--nap-preview",action="store_true")
+    args=p.parse_args()
+    render(args.poses,args.nap_preview)

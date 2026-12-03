@@ -16,4 +16,9 @@ for(const name of ['Move','Relax','Interact','Sit']){
  }
  tracks[name]={seconds:anim.duration,frames};
 }
+// The scene sampler uses the same runtime supplied to this script.
+const {execFileSync}=require('node:child_process');
+const samples=JSON.parse(execFileSync(process.execPath,[path.join(__dirname,'eyja_base_scene.cjs'),
+    path.dirname(path.resolve(process.argv[2])),'0','--transitions',path.resolve(process.argv[2])],{maxBuffer:8*1024*1024}));
+for(const [name,frames] of Object.entries(samples)) tracks[name]={seconds:(frames.length-1)/40,frames};
 fs.writeFileSync(process.argv[3],JSON.stringify(tracks));
