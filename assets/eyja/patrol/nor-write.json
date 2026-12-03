@@ -1,0 +1,8 @@
+{
+  "address": 65536,
+  "bytes": 15849207,
+  "erased_sectors": 3870,
+  "sha256": "8ef9646fe2b4a22a8dce36406d418c8277a7a7378ccfcaa28b0fecc0c22887cd",
+  "verified": true,
+  "verification": "crc32"
+}

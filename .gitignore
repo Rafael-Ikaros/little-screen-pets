@@ -1,0 +1,8 @@
+firmware/output/
+firmware/list/
+*.log
+*.uvguix.*
+*.uvoptx
+__pycache__/
+.tools/
+nor-backup.bin*

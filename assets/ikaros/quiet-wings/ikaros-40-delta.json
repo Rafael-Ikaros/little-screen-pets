@@ -1,0 +1,151 @@
+{
+  "format": "EYJADLT1",
+  "flash_address": "0x00010000",
+  "version": 2,
+  "bytes": 10980743,
+  "crc32_payload": "AB9AE60D",
+  "palette_colors": 196,
+  "fps": 40,
+  "batch_rows": 6,
+  "bridge_gap_pixels": 3,
+  "roundtrip_checked_frames": 1815,
+  "hold_frames": 819,
+  "max_dirty_pixels": 21256,
+  "max_runs": 2044,
+  "lcd_spi_wire_estimate": {
+    "clock_hz": 32000000,
+    "window_bytes": 11,
+    "scope": "delta and hold frames, excluding clip anchors, software and flash",
+    "p95_us": 9202.2,
+    "max_us": 14068.2
+  },
+  "shared_payload_bytes_saved": 1439321,
+  "clips": [
+    {
+      "action": "idle",
+      "frames": 161,
+      "bytes": 332247,
+      "hold_frames": 116,
+      "duration_us": 4000000
+    },
+    {
+      "action": "blink",
+      "frames": 18,
+      "bytes": 36104,
+      "hold_frames": 7,
+      "duration_us": 433333
+    },
+    {
+      "action": "wave",
+      "frames": 94,
+      "bytes": 160037,
+      "hold_frames": 10,
+      "duration_us": 2333333
+    },
+    {
+      "action": "nap",
+      "frames": 188,
+      "bytes": 434094,
+      "hold_frames": 127,
+      "duration_us": 4666667
+    },
+    {
+      "action": "gentle_hover",
+      "frames": 61,
+      "bytes": 762884,
+      "hold_frames": 6,
+      "duration_us": 1500000
+    },
+    {
+      "action": "lift_watermelon",
+      "frames": 121,
+      "bytes": 803600,
+      "hold_frames": 54,
+      "duration_us": 3000000
+    },
+    {
+      "action": "bow",
+      "frames": 73,
+      "bytes": 504978,
+      "hold_frames": 31,
+      "duration_us": 1800000
+    },
+    {
+      "action": "sway",
+      "frames": 97,
+      "bytes": 1398542,
+      "hold_frames": 16,
+      "duration_us": 2400000
+    },
+    {
+      "action": "side_steps",
+      "frames": 113,
+      "bytes": 1975438,
+      "hold_frames": 11,
+      "duration_us": 2800000
+    },
+    {
+      "action": "happy_hover",
+      "frames": 81,
+      "bytes": 1094466,
+      "hold_frames": 0,
+      "duration_us": 2000000
+    },
+    {
+      "action": "beckon",
+      "frames": 97,
+      "bytes": 966529,
+      "hold_frames": 10,
+      "duration_us": 2400000
+    },
+    {
+      "action": "shy_bow",
+      "frames": 89,
+      "bytes": 981477,
+      "hold_frames": 27,
+      "duration_us": 2200000
+    },
+    {
+      "action": "look_left",
+      "frames": 89,
+      "bytes": 198498,
+      "hold_frames": 63,
+      "duration_us": 2200000
+    },
+    {
+      "action": "look_right",
+      "frames": 89,
+      "bytes": 199561,
+      "hold_frames": 63,
+      "duration_us": 2200000
+    },
+    {
+      "action": "stretch_wings",
+      "frames": 113,
+      "bytes": 540198,
+      "hold_frames": 35,
+      "duration_us": 2800000
+    },
+    {
+      "action": "sit_with_watermelon",
+      "frames": 153,
+      "bytes": 197965,
+      "hold_frames": 115,
+      "duration_us": 3800000
+    },
+    {
+      "action": "shy_with_watermelon",
+      "frames": 97,
+      "bytes": 190271,
+      "hold_frames": 71,
+      "duration_us": 2400000
+    },
+    {
+      "action": "wink_and_smile",
+      "frames": 81,
+      "bytes": 188470,
+      "hold_frames": 57,
+      "duration_us": 2000000
+    }
+  ]
+}

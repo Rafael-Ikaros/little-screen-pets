@@ -1,0 +1,5 @@
+*.bin binary
+*.skel binary
+*.png binary
+*.webm binary
+*.hex -text

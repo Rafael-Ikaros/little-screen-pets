@@ -1,0 +1,49 @@
+# Little Screen Pets · 小屏桌宠
+
+给 GD32E230 小板做的独立桌宠。接上 5 V，角色就会在 240 × 240 的小屏幕上活动。动画存在板载 SPI NOR，电脑只在制作和烧录时使用。
+
+| 角色 | 上电后会做什么 | 原速预览 | 下载素材 |
+| --- | --- | --- | --- |
+| 纯烬艾雅法拉 | 在两个站位间走走停停，偶尔互动、坐卧或拿出法杖，随机施放三种技能 | [漫步与施法](assets/eyja/patrol/preview.webm) | [漫步与随机施法包](assets/eyja/patrol/patrol.bin) |
+| 伊卡洛斯 | 从 18 段动作中选择，包含轻悬浮和小幅舒展羽翼 | [随机动作](assets/ikaros/quiet-wings/random-demo.webm) · [动作总览](assets/ikaros/quiet-wings/all-18.png) | [小幅羽翼包](assets/ikaros/quiet-wings/ikaros-40-delta.bin) |
+
+## 实板表现
+
+板型为 GD32E230C8、ST7789 SPI 屏、16 MiB GD25Q128E。两个发布版本均使用 **128 MHz 超频配置**，目标 40 FPS。以下是开发板上的记录，包含定时保持帧。
+
+| 角色 | 实测结果 |
+| --- | --- |
+| 纯烬艾雅法拉 | 连续 120 秒完成 4,798 帧，平均 39.98 FPS。最慢帧 16.63 ms，零超时。[完整记录](assets/eyja/patrol/device-test.json) |
+| 伊卡洛斯 | 约 65 秒覆盖全部 18 个动作，帧率中位数 40.00 FPS。最慢帧 25.193 ms，4 次超过 25 ms，零播放错误。[完整记录](assets/ikaros/quiet-wings/device-test.json) |
+
+## 烧录
+
+每个角色需要两份文件。将上表所选角色的 **BIN 写入外置 NOR 的 `0x00010000`**，再把对应 **HEX 写入 GD32 片内 Flash**。切换角色会覆盖当前外闪素材。
+
+| 外闪素材 | 配套片内程序 |
+| --- | --- |
+| 纯烬艾雅法拉 | [patrol-128mhz.hex](firmware/images/patrol-128mhz.hex) |
+| 伊卡洛斯 | [player-v2-128mhz.hex](firmware/images/player-v2-128mhz.hex) |
+
+使用 DAP-Link 时，由外部 5 V 给板子供电，调试器连接 GND、SWDIO、SWCLK，调试器的 3.3 V 供电线悬空。以下示例在仓库根目录运行，使用 Python、pyOCD 和随仓库提供的 RAM 写入程序。先读取芯片信息并确认 JEDEC ID 为 `C84018`。
+
+```powershell
+python -m pip install pyocd
+$tool = @("tools/nor_flash_tool.py", "--service", "tools/nor_flash_fast.bin")
+python @tool info
+python @tool backup nor-backup.bin --verify
+python @tool write assets/eyja/patrol/patrol.bin --address 0x10000 --backup nor-backup.bin --confirm-write --verify crc32
+```
+
+伊卡洛斯使用同一条写入命令，将输入文件换成 `assets/ikaros/quiet-wings/ikaros-40-delta.bin`。外闪校验完成后，用支持 GD32E230C8 的 SWD 下载工具写入对应 HEX 并复位。之后单独接 5 V 即可播放。
+
+## 工程与素材制作
+
+- [firmware](firmware/) 包含播放器源码、Keil 工程和发布镜像。使用 Keil MDK、Arm Compiler 6、GD32E23x DFP 1.0.2 和 CMSIS，打开 [LittleScreenPets.uvprojx](firmware/LittleScreenPets.uvprojx) 可编译当前播放器。
+- [assets/eyja/patrol](assets/eyja/patrol/) 包含漫步与随机施法版的骨骼、纹理、背景、预览和外闪包。[动作与重新打包说明](assets/eyja/patrol/README.md)
+- [assets/ikaros/quiet-wings](assets/ikaros/quiet-wings/) 包含伊卡洛斯最终版的外闪包、预览和实测记录。
+- [tools](tools/) 包含外闪读写、艾雅法拉素材导出、差分打包和测速工具。
+
+## 鸣谢
+
+小板工程源于 [GD32E230-LaoWang](https://github.com/Rafael-ban/GD32E230-LaoWang)，感谢 MXL8876 提供的原理图与底层实现。CMSIS 与 GD32 库保留各自的版权声明。纯烬艾雅法拉出自《明日方舟》，伊卡洛斯出自《天降之物》。这是爱好者制作的非官方桌宠，角色和原作美术归各自权利人所有。

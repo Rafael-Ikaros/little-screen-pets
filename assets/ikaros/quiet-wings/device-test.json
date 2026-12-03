@@ -1,0 +1,40 @@
+{
+  "duration_seconds": 64.812,
+  "samples": 238,
+  "clocks": {
+    "SystemCoreClock": 128000000,
+    "RCU_CFG0": 138149898,
+    "SPI0_CTL0": 17231,
+    "SPI1_CTL0": 844
+  },
+  "clips_seen": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17
+  ],
+  "fps_window_min": 39.72,
+  "fps_window_median": 40.0,
+  "fps_window_max": 40.08,
+  "peak_frame_us": 25193,
+  "deadline_misses": 4,
+  "errors": 0,
+  "flash_id": "C84018",
+  "resource_bytes": 10980743,
+  "resource_header_crc32": "AB9AE60D",
+  "fps_includes_hold_frames": true
+}

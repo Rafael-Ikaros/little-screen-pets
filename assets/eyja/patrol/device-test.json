@@ -1,0 +1,84 @@
+{
+  "software_restarts": [
+    {
+      "seed": 1487376529,
+      "samples": 128,
+      "first": [
+        0,
+        3,
+        6
+      ]
+    },
+    {
+      "seed": 4023729856,
+      "samples": 128,
+      "first": [
+        1,
+        9,
+        1
+      ]
+    }
+  ],
+  "clocks": {
+    "core_hz": 128000000,
+    "rcu_cfg0": "0x83c000a",
+    "spi0_ctl0": "0x434f",
+    "spi1_ctl0": "0x34c"
+  },
+  "wall_seconds": 120.0,
+  "completed_frames": 4798,
+  "wall_fps": 39.983333333333334,
+  "fps_window_min_median_max": [
+    40.0,
+    40.0,
+    40.04
+  ],
+  "peak_frame_us_since_boot": 16634,
+  "misses_since_boot": 0,
+  "errors": 0,
+  "status": 0,
+  "classes_since_boot": {
+    "idle": {
+      "frames": 1340,
+      "misses": 0,
+      "peak_us": 11936
+    },
+    "walk": {
+      "frames": 1000,
+      "misses": 0,
+      "peak_us": 13380
+    },
+    "gesture": {
+      "frames": 244,
+      "misses": 0,
+      "peak_us": 12243
+    },
+    "interact": {
+      "frames": 804,
+      "misses": 0,
+      "peak_us": 14192
+    },
+    "rest": {
+      "frames": 775,
+      "misses": 0,
+      "peak_us": 12376
+    },
+    "skill1": {
+      "frames": 135,
+      "misses": 0,
+      "peak_us": 16073
+    },
+    "skill2": {
+      "frames": 204,
+      "misses": 0,
+      "peak_us": 15496
+    },
+    "skill3": {
+      "frames": 408,
+      "misses": 0,
+      "peak_us": 16634
+    }
+  },
+  "resource_crc32": "F67F6A75",
+  "firmware_hex_sha256": "c8d3677f40b16858deb53ff12cc22b8f9dc316eed697f3d26bd706cc35d8350a"
+}
