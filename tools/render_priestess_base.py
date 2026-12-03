@@ -52,12 +52,54 @@ def paint(slot,p,art):
     return (slice(lo[1],hi[1]),slice(lo[0],hi[0])),layer
 
 
+def front_art():
+    sheet=cv2.imread(str(OUT/"parts.png"),cv2.IMREAD_UNCHANGED)
+    pieces=[]
+    for crop in (sheet[525:1024,:520],sheet[:525,510:1000]):
+        x,y,w,h=cv2.boundingRect((crop[:,:,3]>90).astype(np.uint8))
+        piece=crop[y:y+h,x:x+w].copy()
+        piece[:,:,:3]=np.rint(piece[:,:,:3]*(piece[:,:,3:]/255))
+        pieces.append(piece)
+    return pieces
+
+
+def close_up(scene,bg,p,tick,pieces):
+    # Both ends are the held patrol image. The cut to direct eye contact happens
+    # during the quick push, before the camera settles at reading distance.
+    edge=min(tick,43-tick)
+    if edge==0:
+        return scene
+    zoom=[1,1.12,1.45,1.93,2.48,2.91,3.13][min(edge,6)]
+    if edge>6:
+        zoom=3.01+.12*np.exp(-(edge-6)/3.5)
+    centers=[]
+    for slot in p["slots"][-2:]:
+        vx,vy=np.array(slot["verts"]).reshape(-1,2).mean(0)
+        centers.append(np.array([p["x"]+p["heading"]*vx,216+min(f[1] for f in p["feet"])-vy]))
+    eye=centers[1]+[0,8]
+    progress=min(1,(zoom-1)/2)
+    shift=S*((1-zoom)*eye+progress*(np.array([120,110])-eye))
+    camera=np.array([[zoom,0,shift[0]],[0,zoom,shift[1]]])
+    frontal=edge>=4
+    image=cv2.warpAffine(bg if frontal else scene,camera,(240*S,240*S),borderMode=cv2.BORDER_REPLICATE)
+    if frontal:
+        for piece,center,(w,h) in zip(pieces,centers,[(71,68),(85,94)]):
+            left,top=(center-np.array([w,h])/2)*S*zoom+shift
+            matrix=np.array([[w*S*zoom/piece.shape[1],0,left],[0,h*S*zoom/piece.shape[0],top]])
+            layer=cv2.warpAffine(piece,matrix,(240*S,240*S))
+            image=np.minimum(255,layer[:,:,:3]+image*(1-layer[:,:,3:]/255)).astype(np.uint8)
+    return image
+
+
 def render(path):
     poses=json.loads(path.read_text())
     bg=cv2.imread(str(OUT.parent/"deck/art/deck.jpg"))
     bg=cv2.GaussianBlur(cv2.resize(bg,(240*S,240*S)),(5,5),1.1)
     y,x=np.mgrid[:240*S,:240*S].astype(np.float32)/S
     art=load_art()
+    pieces=front_art()
+    events=[]
+    turns=[]
     writer=cv2.VideoWriter(str(OUT/"preview.webm"),cv2.VideoWriter_fourcc(*"VP90"),40,(240,240))
     if not writer.isOpened():
         raise RuntimeError("VP9 encoding unavailable")
@@ -81,7 +123,23 @@ def render(path):
                 slip=max(slip,delta[0]);slips_y=max(slips_y,delta[1])
         if p["stance"] is None:
             previous=None
+        if n and p["heading"]!=poses[n-1]["heading"]:
+            if p["x"]!=poses[n-1]["x"] or p["action"]!="Relax":
+                raise ValueError("Turn moved the standing root")
+            turns.append(n)
+        if "eggTick" in p:
+            tick=p["eggTick"]
+            if tick==0:
+                events.append(n)
+            canvas=close_up(canvas,bg,p,tick,pieces)
         frame=cv2.resize(canvas,(240,240),interpolation=cv2.INTER_AREA)
+        if p.get("eggTick")==0 and not np.array_equal(frame,last):
+            raise ValueError("Surprise did not start on the held pose")
+        if p.get("eggTick")==0:
+            held=frame
+        if p.get("eggTick")==43 and not np.array_equal(frame,held):
+            raise ValueError("Surprise did not return to the held pose")
+        last=frame
         if n==0:
             cv2.imwrite(str(OUT/"standing.png"),frame)
         writer.write(frame)
@@ -93,7 +151,8 @@ def render(path):
     if count!=len(poses) or actual!=40:
         raise RuntimeError(f"Unexpected decoded timeline: {count}, {actual}")
     report=dict(fps=actual,frames=count,seconds=count/actual,planted_sole_x_max_px=slip,
-                planted_sole_y_max_px=slips_y,seeded_preview_states=list(dict.fromkeys(p["action"] for p in poses)))
+                planted_sole_y_max_px=slips_y,turn_frames=turns,close_up_start_frames=events,
+                seeded_preview_states=list(dict.fromkeys(p["action"] for p in poses)))
     (OUT/"review.json").write_text(json.dumps(report,indent=2)+"\n")
     print(report)
 

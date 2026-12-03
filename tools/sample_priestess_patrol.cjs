@@ -12,6 +12,13 @@ const fps=40, frames=[];
 let seed=initialSeed===undefined ? require('node:crypto').randomBytes(4).readUInt32LE() : Number(initialSeed)>>>0;
 let x=85, heading=1;
 const rand=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
+// A separate clock keeps patrol choices independent of the surprise.
+let eventSeed=(seed^0x9e3779b9)>>>0;
+function waitFrames(minSeconds,maxSeconds) {
+    eventSeed=(Math.imul(eventSeed,1664525)+1013904223)>>>0;
+    return minSeconds*fps+Math.floor(eventSeed/4294967296*((maxSeconds-minSeconds)*fps+1));
+}
+let due=waitFrames(9,32);
 const smooth=t=>(t=Math.max(0,Math.min(1,t)),t*t*(3-2*t));
 function pose(name,t) {
     actor.setToSetupPose();
@@ -36,6 +43,11 @@ function mix(a,b,w) {
             feet:a.feet.map((f,i)=>lerp(f,b.feet[i]))};
 }
 function emit(p,action,stance=null) {
+    if(frames.length>=due) {
+        const held=frames[frames.length-1];
+        for(let tick=0;tick<44;tick++) frames.push({...held,eggTick:tick});
+        due=frames.length+waitFrames(35,90);
+    }
     frames.push({x,heading,action,stance,feet:p.feet,slots:p.slots});
 }
 const home=pose('Relax',0);
@@ -43,13 +55,8 @@ function pause() {
     const count=40+Math.floor(rand()*46);
     for(let i=0;i<count;i++) emit(mix(home,pose('Relax',i/fps),smooth(i/8)*smooth((count-1-i)/8)),'Relax');
 }
-for(let trip=0;trip<5;trip++) {
+for(let trip=0;trip<9;trip++) {
     pause();
-    const distance=heading===1?184-x:x-55;
-    if(distance<30 || (trip>0 && distance<85 && rand()<.55)) {
-        for(let i=0;i<=28;i++)emit(pose('Turn',i/fps),'Turn');
-        heading*=-1;
-    }
     const room=heading===1?184-x:x-55;
     const goal=Math.min(room-3,30+rand()*64);
     let previous=home, stance=1, stop=-1;
@@ -65,6 +72,12 @@ for(let trip=0;trip<5;trip++) {
         previous=p;
         if(stop<0 && Math.abs(x-start)>=goal)stop=i;
         if(stop>=0 && i-stop>=12)break;
+    }
+    // Eyja's patrol packs end a walk with park(), then the target-facing Relax pose.
+    const distance=heading===1?184-x:x-55;
+    if(distance<30 || (distance<85 && rand()<.55)) {
+        heading*=-1;
+        emit(home,'Relax');
     }
 }
 pause();
