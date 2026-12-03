@@ -11,6 +11,60 @@ from build_priestess_base import OUT, ROWS
 S=2
 
 
+def ground(p):
+    return p.get("ground",min(f[1] for f in p["feet"]))
+
+
+def equipment_case(bg):
+    # Low field-equipment case, seen from the same slight elevation as the deck.
+    def polygon(points,colour):
+        cv2.fillConvexPoly(bg,np.int32(points)*S,colour,cv2.LINE_AA)
+    def line(a,b,colour,width=1):
+        cv2.line(bg,tuple(np.multiply(a,S)),tuple(np.multiply(b,S)),colour,width*S,cv2.LINE_AA)
+    polygon([(77,212),(88,203),(161,204),(175,211),(164,216),(83,217)],(44,44,46))
+    polygon([(81,168),(94,158),(162,158),(153,168)],(118,115,103))
+    polygon([(81,168),(153,168),(153,211),(81,211)],(76,76,73))
+    polygon([(153,168),(162,158),(162,202),(153,211)],(54,55,53))
+    polygon([(86,178),(148,178),(148,204),(86,204)],(62,64,62))
+    for start,end in [((81,169),(153,169)),((84,174),(150,174)),((84,207),(150,207))]:
+        line(start,end,(109,107,96))
+    for x in (90,139):
+        polygon([(x,165),(x+5,165),(x+5,175),(x,175)],(47,49,46))
+        line((x+1,169),(x+4,169),(141,142,123))
+    for x in (90,94,98):
+        line((x,199),(x+3,194),(121,144,153))
+    line((126,183),(142,183),(117,119,108))
+    line((132,186),(142,186),(93,96,89))
+
+
+def terminal(canvas,p):
+    focus=p["terminal"]["open"]
+    if focus<.02:
+        return
+    t=p["terminal"]["progress"]
+    cx=np.clip(p["x"]+p["heading"]*43,28,212)
+    cy=132+(1-focus)*12
+    def point(x,y):
+        return (round(S*(cx+x*focus)),round(S*(cy+y-.12*x)))
+    corners=np.int32([point(-24,-14),point(22,-14),point(24,-12),point(24,14),point(-24,14)])
+    layer=canvas.copy()
+    cv2.fillConvexPoly(layer,corners,(66,42,32),cv2.LINE_AA)
+    cv2.polylines(layer,[corners],True,(190,173,110),S,cv2.LINE_AA)
+    def line(a,b,colour):
+        cv2.line(layer,point(*a),point(*b),colour,S,cv2.LINE_AA)
+    line((-19,-9),(-4,-9),(195,188,144))
+    line((12,-9),(18,-9),(156,147,99))
+    line((-19,8),(18,8),(92,100,81))
+    # An incoming signal is traced left to right while she reads the terminal.
+    trace=[(-19,3),(-13,3),(-10,0),(-7,3),(-4,3),(0,-5),(3,5),(6,1),(12,1),(15,-2),(19,-2)]
+    cursor=-19+38*min(1,t*1.7)
+    for a,b in zip(trace,trace[1:]):
+        if cursor<=a[0]: break
+        end=min(cursor,b[0])
+        line(a,(end,np.interp(end,[a[0],b[0]],[a[1],b[1]])),(207,223,162))
+    cv2.addWeighted(layer,.90*focus,canvas,1-.90*focus,0,dst=canvas)
+
+
 def load_art():
     atlas=cv2.imread(str(OUT/"rig.png"),cv2.IMREAD_UNCHANGED)
     atlas[:,:,:3]=np.rint(atlas[:,:,:3]*(atlas[:,:,3:]/255))
@@ -27,7 +81,7 @@ def paint(slot,p,art):
     src=art[name.removesuffix("Back")]
     v=np.float32(slot["verts"]).reshape(-1,2)
     v[:,0]=(p["x"]+p["heading"]*v[:,0])*S
-    v[:,1]=(216+min(a[1] for a in p["feet"])-v[:,1])*S
+    v[:,1]=(216+ground(p)-v[:,1])*S
     lo=np.floor(v.min(0)-1).astype(int)
     hi=np.ceil(v.max(0)+2).astype(int)
     if min(lo)<0 or max(hi)>240*S:
@@ -75,7 +129,7 @@ def close_up(scene,bg,p,tick,pieces):
     centers=[]
     for slot in p["slots"][-2:]:
         vx,vy=np.array(slot["verts"]).reshape(-1,2).mean(0)
-        centers.append(np.array([p["x"]+p["heading"]*vx,216+min(f[1] for f in p["feet"])-vy]))
+        centers.append(np.array([p["x"]+p["heading"]*vx,216+ground(p)-vy]))
     eye=centers[1]+[0,8]
     progress=min(1,(zoom-1)/2)
     shift=S*((1-zoom)*eye+progress*(np.array([120,110])-eye))
@@ -95,6 +149,7 @@ def render(path):
     poses=json.loads(path.read_text())
     bg=cv2.imread(str(OUT.parent/"deck/art/deck.jpg"))
     bg=cv2.GaussianBlur(cv2.resize(bg,(240*S,240*S)),(5,5),1.1)
+    equipment_case(bg)
     y,x=np.mgrid[:240*S,:240*S].astype(np.float32)/S
     art=load_art()
     pieces=front_art()
@@ -123,6 +178,8 @@ def render(path):
                 slip=max(slip,delta[0]);slips_y=max(slips_y,delta[1])
         if p["stance"] is None:
             previous=None
+        if "terminal" in p:
+            terminal(canvas,p)
         if n and p["heading"]!=poses[n-1]["heading"]:
             if p["x"]!=poses[n-1]["x"] or p["action"]!="Relax":
                 raise ValueError("Turn moved the standing root")

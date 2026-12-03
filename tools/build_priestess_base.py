@@ -138,7 +138,7 @@ def build(motion):
     for i,name in enumerate(("farContact","nearContact")):
         bones.append({"name":name,"parent":"root","x":neutral[i][-1][0],"y":neutral[i][-1][1]})
     animations={}
-    for action in ("Relax","Move","Turn"):
+    for action in ("Relax","Move","Turn","Interact","Sit"):
         sec=.70 if action=="Turn" else motion[action]["seconds"]
         count=round(sec*SIZE)
         bone_tracks={b["name"]:{} for b in bones[1:]}

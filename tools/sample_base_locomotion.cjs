@@ -5,7 +5,7 @@ const spine=ctx.spine,stem=path.join(__dirname,'../assets/eyja/patrol/original/b
 const atlas=new spine.TextureAtlas(fs.readFileSync(stem+'.atlas','utf8'),()=>new spine.FakeTexture({width:1024,height:1024}));
 const data=new spine.SkeletonBinary(new spine.AtlasAttachmentLoader(atlas)).readSkeletonData(new Uint8Array(fs.readFileSync(stem+'.skel')));
 const tracks={};
-for(const name of ['Move','Relax']){
+for(const name of ['Move','Relax','Interact','Sit']){
  const actor=new spine.Skeleton(data), state=new spine.AnimationState(new spine.AnimationStateData(data));
  const anim=data.findAnimation(name);state.setAnimation(0,name,true);
  const frames=[];

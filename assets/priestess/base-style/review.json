@@ -1,23 +1,27 @@
 {
   "fps": 40.0,
-  "frames": 1304,
-  "seconds": 32.6,
+  "frames": 2164,
+  "seconds": 54.1,
   "planted_sole_x_max_px": 0.5,
   "planted_sole_y_max_px": 0.5,
   "turn_frames": [
-    133,
-    257,
-    516,
-    744,
-    895,
-    1025,
-    1224
+    213,
+    481,
+    733,
+    964,
+    1237,
+    1548,
+    1786
   ],
   "close_up_start_frames": [
     1087
   ],
   "seeded_preview_states": [
     "Relax",
-    "Move"
+    "Move",
+    "Sit",
+    "ReadTerminal",
+    "LookAtYou",
+    "Acknowledge"
   ]
 }
