@@ -1,0 +1,12 @@
+{
+  "fps": 40.0,
+  "frames": 842,
+  "seconds": 21.05,
+  "planted_sole_x_max_px": 0.5,
+  "planted_sole_y_max_px": 0.5,
+  "seeded_preview_states": [
+    "Relax",
+    "Move",
+    "Turn"
+  ]
+}

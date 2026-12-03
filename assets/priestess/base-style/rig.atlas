@@ -1,0 +1,145 @@
+rig.png
+size: 1024,1024
+format: RGBA8888
+filter: Linear,Linear
+repeat: none
+head0
+  rotate: false
+  xy: 2,2
+  size: 170,193
+  orig: 170,193
+  offset: 0,0
+  index: -1
+head1
+  rotate: false
+  xy: 176,2
+  size: 170,193
+  orig: 170,193
+  offset: 0,0
+  index: -1
+head2
+  rotate: false
+  xy: 350,2
+  size: 170,193
+  orig: 170,193
+  offset: 0,0
+  index: -1
+head3
+  rotate: false
+  xy: 524,2
+  size: 170,193
+  orig: 170,193
+  offset: 0,0
+  index: -1
+head4
+  rotate: false
+  xy: 698,2
+  size: 170,193
+  orig: 170,193
+  offset: 0,0
+  index: -1
+head5
+  rotate: false
+  xy: 2,199
+  size: 170,193
+  orig: 170,193
+  offset: 0,0
+  index: -1
+head6
+  rotate: false
+  xy: 176,199
+  size: 170,193
+  orig: 170,193
+  offset: 0,0
+  index: -1
+head7
+  rotate: false
+  xy: 350,199
+  size: 170,193
+  orig: 170,193
+  offset: 0,0
+  index: -1
+head8
+  rotate: false
+  xy: 524,199
+  size: 170,193
+  orig: 170,193
+  offset: 0,0
+  index: -1
+coat0
+  rotate: false
+  xy: 698,199
+  size: 140,142
+  orig: 140,142
+  offset: 0,0
+  index: -1
+coat1
+  rotate: false
+  xy: 842,199
+  size: 140,142
+  orig: 140,142
+  offset: 0,0
+  index: -1
+coat2
+  rotate: false
+  xy: 2,396
+  size: 140,142
+  orig: 140,142
+  offset: 0,0
+  index: -1
+coat3
+  rotate: false
+  xy: 146,396
+  size: 140,142
+  orig: 140,142
+  offset: 0,0
+  index: -1
+coat4
+  rotate: false
+  xy: 290,396
+  size: 140,142
+  orig: 140,142
+  offset: 0,0
+  index: -1
+coat5
+  rotate: false
+  xy: 434,396
+  size: 140,142
+  orig: 140,142
+  offset: 0,0
+  index: -1
+coat6
+  rotate: false
+  xy: 578,396
+  size: 140,142
+  orig: 140,142
+  offset: 0,0
+  index: -1
+coat7
+  rotate: false
+  xy: 722,396
+  size: 140,142
+  orig: 140,142
+  offset: 0,0
+  index: -1
+coat8
+  rotate: false
+  xy: 866,396
+  size: 140,142
+  orig: 140,142
+  offset: 0,0
+  index: -1
+far
+  rotate: false
+  xy: 2,542
+  size: 54,132
+  orig: 54,132
+  offset: 0,0
+  index: -1
+near
+  rotate: false
+  xy: 60,542
+  size: 54,132
+  orig: 54,132
+  offset: 0,0
+  index: -1

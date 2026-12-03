@@ -1,0 +1,201 @@
+"""Build a separate Spine 3.8 cutout rig from Priestess artwork and sampled base locomotion."""
+import argparse
+import json
+import math
+from pathlib import Path
+
+import cv2
+import numpy as np
+from PIL import Image
+from scipy.spatial import Delaunay
+
+ROOT=Path(__file__).resolve().parents[1]
+OUT=ROOT/"assets/priestess/base-style"
+SIZE=40
+
+
+def smooth(t):
+    t=np.clip(t,0,1)
+    return t*t*(3-2*t)
+
+
+def turn_views(front, side, key_front, key_side):
+    w,h=side.size
+    borders=[(0,0),(.5,0),(1,0),(0,.5),(1,.5),(0,1),(.5,1),(1,1)]
+    a,b=[np.float32(p+borders)*np.array([w-1,h-1],np.float32) for p in (key_front,key_side)]
+    triangles=Delaunay((a+b)/2).simplices
+    sources=[np.asarray(i.convert("RGBa")) for i in (front,side)]
+    for t in np.linspace(0,1,9):
+        dest=(1-t)*a+t*b
+        layers=[]
+        for points,img in zip((a,b),sources):
+            maps=np.zeros((h,w,2),np.float32)
+            for ids in triangles:
+                xy=dest[ids]
+                m=cv2.getAffineTransform(xy,points[ids])
+                x,y,bw,bh=cv2.boundingRect(xy)
+                yy,xx=np.mgrid[y:y+bh,x:x+bw]
+                mask=np.zeros((bh,bw),np.uint8)
+                cv2.fillConvexPoly(mask,np.rint(xy-[x,y]).astype(np.int32),1)
+                coords=np.stack((xx,yy,np.ones_like(xx)),-1) @ m.T
+                np.copyto(maps[y:y+bh,x:x+bw],coords,where=mask[:,:,None].astype(bool),casting="unsafe")
+            layers.append(cv2.remap(img,maps,None,cv2.INTER_LINEAR))
+        yield Image.fromarray(cv2.addWeighted(layers[0],1-t,layers[1],t,0),"RGBa").convert("RGBA")
+
+
+def textures():
+    sheet=Image.open(OUT/"parts.png").convert("RGBA")
+    def cut(rect,size):
+        im=sheet.crop(rect)
+        box=im.getchannel("A").point(lambda a:255 if a>90 else 0).getbbox()
+        return im.crop(box).resize(size,Image.Resampling.LANCZOS)
+    regions={}
+    front=cut((510,0,1000,525),(170,193))
+    side=cut((0,0,505,525),(170,193))
+    # Crown, pupils, chin, and hair tips keep their topology across the pivot.
+    for i,im in enumerate(turn_views(front,side,
+        [(.48,.03),(.34,.59),(.69,.59),(.52,.78),(.25,.91),(.78,.91)],
+        [(.49,.03),(.58,.58),(.84,.58),(.69,.77),(.31,.92),(.89,.88)])):
+        regions[f"head{i}"]=im
+    front=cut((0,525,520,1024),(140,142))
+    side=cut((1010,0,1535,520),(140,142))
+    for i,im in enumerate(turn_views(front,side,
+        [(.50,.05),(.39,.41),(.63,.41),(.35,.56),(.68,.56),(.50,.85)],
+        [(.51,.06),(.56,.41),(.77,.41),(.53,.56),(.76,.56),(.54,.85)])):
+        regions[f"coat{i}"]=im
+    for name,rect in [("far",(1080,520,1510,1023)),("near",(600,520,960,1023))]:
+        regions[name]=cut(rect,(54,132))
+    atlas=Image.new("RGBA",(1024,1024))
+    lines=["rig.png","size: 1024,1024","format: RGBA8888","filter: Linear,Linear","repeat: none"]
+    placements={}
+    x=y=row=2
+    for name,im in regions.items():
+        w,h=im.size
+        if x+w+2>1024:
+            x=2;y+=row+4;row=0
+        assert y+h<=1024
+        atlas.paste(im,(x,y))
+        placements[name]=(x,y,w,h)
+        lines.extend([name,"  rotate: false",f"  xy: {x},{y}",f"  size: {w},{h}",f"  orig: {w},{h}","  offset: 0,0","  index: -1"])
+        x+=w+4;row=max(row,h)
+    atlas.save(OUT/"rig.png")
+    (OUT/"rig.atlas").write_text("\n".join(lines)+"\n",encoding="ascii")
+    return regions
+
+
+ROWS=np.array([0,.20,.40,.57,.70,.80,.89,1.0])
+def vertices(pose,i):
+    hip,knee,ankle,sole=pose
+    knots=[0,.40,.70,1]
+    cx=np.interp(ROWS,knots,[hip[0],knee[0],ankle[0],sole[0]])
+    cy=np.interp(ROWS,knots,[hip[1],knee[1],ankle[1],sole[1]])
+    # The authored shoe projects beyond the ankle at the toe.
+    origin=np.interp(ROWS,knots,[.52,.49,.33,.33])
+    width=20 if i==0 else 21
+    return np.stack((cx-width*origin,cy,cx+width*(1-origin),cy),axis=1).ravel()
+
+
+def pose(frame,rest):
+    def xy(b):
+        return np.array(frame[b][:2])
+    legs=[]
+    for side in ("L","R"):
+        def point(b):
+            x,y=xy(f"F_{side}_{b}")
+            return ((x+16)*.39,10+(y-33.5)*.42)
+        hip,knee,ankle=map(point,("Thigh","Leg","Foot"))
+        sole=(ankle[0],ankle[1]-10)
+        legs.append([hip,knee,ankle,sole])
+    head=(np.array(frame["F_Face"])-rest["F_Face"])
+    hip=(np.array(frame["F_Hip"])-rest["F_Hip"])
+    return legs, [[hip[0]*.39,77+hip[1]*.42,hip[2]*.58],[head[0]*.39,134+head[1]*.42,head[2]*.85]]
+
+
+def rounded(values):
+    return np.asarray(values).round(4).tolist()
+
+
+def build(motion):
+    textures()
+    ref=motion["Relax"]["frames"][0]
+    neutral,body=pose(ref,ref)
+    rest=[vertices(leg,i) for i,leg in enumerate(neutral)]
+    bones=[{"name":"root"}]
+    slots=[]
+    skin={}
+    for i,name in enumerate(("far","near")):
+        bones.append({"name":name,"parent":"root"})
+        slots.append({"name":name,"bone":name,"attachment":name})
+        tri=[j for r in range(len(ROWS)-1) for j in (2*r,2*r+1,2*r+2,2*r+1,2*r+3,2*r+2)]
+        skin[name]={name:{"type":"mesh","uvs":[v for y in ROWS for v in (0,y,1,y)],
+            "triangles":tri,"vertices":rounded(rest[i]),"hull":len(ROWS)*2}}
+        skin[name][name+"Back"]={**skin[name][name],"path":name,
+            "uvs":[v for y in ROWS for v in (1,y,0,y)]}
+    for name,(w,h),(_,y,_) in zip(("coat","head"),((71,68),(85,94)),body):
+        bones.append({"name":name,"parent":"root","y":y})
+        slots.append({"name":name,"bone":name,"attachment":name+"8"})
+        skin[name]={name+str(j):{"width":w,"height":h} for j in range(9)}
+    for i,name in enumerate(("farContact","nearContact")):
+        bones.append({"name":name,"parent":"root","x":neutral[i][-1][0],"y":neutral[i][-1][1]})
+    animations={}
+    for action in ("Relax","Move","Turn"):
+        sec=.70 if action=="Turn" else motion[action]["seconds"]
+        count=round(sec*SIZE)
+        bone_tracks={b["name"]:{} for b in bones[1:]}
+        deforms={name:{name:[]} for name in ("far","near")}
+        slot_tracks={name:{"attachment":[]} for name in ("coat","head")}
+        for n in range(count+1):
+            u=n/count;t=round(u*sec,6)
+            if action!="Turn":
+                frames=motion[action]["frames"]
+                idx=round(u*(len(frames)-1)) if n<count else 0
+                legs,upper=pose(frames[idx],ref)
+                yaw=1
+            else:
+                legs,upper=pose(ref,ref)
+                yaw=1-2*smooth(u)
+                for i,leg in enumerate(legs):
+                    phase=smooth(np.clip((u-(.02 if i==0 else .42))/.55,0,1))
+                    for j,(x,y) in enumerate(leg):
+                        f=(.34,.7,1,1)[j]
+                        leg[j]=(x*(1-2*((1-f)*smooth(u)+f*phase)),y+3.8*f*math.sin(np.pi*phase))
+            for i,name in enumerate(("far","near")):
+                # Mirror the rendered mesh about each row's joint during the turn.
+                v=vertices(legs[i],i).reshape(-1,4)
+                if action=="Turn":
+                    pivot=np.interp(ROWS,[0,.40,.70,1],[.52,.49,.33,.33])
+                    left=v[:,0].copy(); width=v[:,2]-left
+                    visible=width*(.81+.19*abs(yaw))
+                    v[:,0]=left+width*pivot-visible*(.5+(pivot-.5)*yaw)
+                    v[:,2]=v[:,0]+visible
+                    slot_tracks[name]={"attachment":[{"time":0,"name":name},{"time":.375,"name":name+"Back"}]}
+                deforms[name][name].append({"time":t,"vertices":rounded(v.ravel()-rest[i])})
+                c=np.array(legs[i][-1])-neutral[i][-1]
+                bone_tracks[name+"Contact"].setdefault("translate",[]).append({"time":t,"x":round(c[0],4),"y":round(c[1],4)})
+            for i,name in enumerate(("coat","head")):
+                bx,by,angle=upper[i]
+                b=bone_tracks[name]
+                b.setdefault("translate",[]).append({"time":t,"x":round(bx,4),"y":round(by-body[i][1],4)})
+                b.setdefault("rotate",[]).append({"time":t,"angle":round(angle,4)})
+                if action=="Turn":
+                    # Switch handedness at the symmetric frontal drawing.
+                    b.setdefault("scale",[]).append({"time":t,"x":1 if yaw>=0 else -1,"y":1,"curve":"stepped"})
+                    name_at=name+str(round(abs(yaw)*8))
+                    keys=slot_tracks[name]["attachment"]
+                    if not keys or keys[-1]["name"]!=name_at:
+                        keys.append({"time":t,"name":name_at})
+        anim={"bones":{name:b for name,b in bone_tracks.items() if b},"deform":{"default":deforms}}
+        if action=="Turn":
+            for name in ("far","near"):
+                deforms[name][name+"Back"]=deforms[name][name]
+            anim["slots"]=slot_tracks
+        animations[action]=anim
+    model={"skeleton":{"spine":"3.8.99","width":90,"height":181},"bones":bones,"slots":slots,
+           "skins":[{"name":"default","attachments":skin}],"animations":animations}
+    (OUT/"rig.json").write_text(json.dumps(model,separators=(",",":")),encoding="utf8")
+
+
+if __name__=="__main__":
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("motion",type=Path)
+    build(json.loads(p.parse_args().motion.read_text()))
