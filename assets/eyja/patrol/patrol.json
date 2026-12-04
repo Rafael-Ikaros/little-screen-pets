@@ -2,19 +2,19 @@
   "format": "EYJADLT1",
   "version": 3,
   "flash_address": "0x00010000",
-  "bytes": 15849207,
-  "flash_bytes_free": 862473,
-  "crc32_payload": "F67F6A75",
+  "bytes": 16607350,
+  "flash_bytes_free": 104330,
+  "crc32_payload": "0D288A6C",
   "fps": 40,
   "batch_rows": 6,
   "batch_compression": {
     "encoder": "python-lz4 4.4.5 HC12",
     "min_saving_bytes": 8,
-    "compressed_batches": 4175,
-    "unique_batch_compression_bytes_saved": 113267
+    "compressed_batches": 4047,
+    "unique_batch_compression_bytes_saved": 109458
   },
   "palette_colors": 256,
-  "rgb565_weighted_rmse": 5.205,
+  "rgb565_weighted_rmse": 5.195,
   "active_clip_ids": [
     0,
     1,
@@ -36,16 +36,16 @@
     15
   ],
   "bridge_gap_pixels": 2,
-  "shared_payload_bytes_saved": 1398978,
-  "roundtrip_checked_frames": 1872,
-  "max_batch_bytes": 1045,
+  "shared_payload_bytes_saved": 1222288,
+  "roundtrip_checked_frames": 1932,
+  "max_batch_bytes": 1033,
   "lcd_spi_wire_estimate": {
     "clock_hz": 32000000,
     "window_bytes": 11,
     "scope": "delta and hold frames, excluding keys, flash reads and software overhead",
     "worst_clip": 5,
-    "max_bytes": 41665,
-    "max_us": 10416.2
+    "max_bytes": 41643,
+    "max_us": 10410.8
   },
   "clips": [
     {
@@ -55,26 +55,26 @@
       "frames": 135,
       "duration_us": 3350000,
       "hold_frames": 0,
-      "bytes": 967450,
-      "max_batch_bytes": 406,
+      "bytes": 1007015,
+      "max_batch_bytes": 437,
       "compressed_batches": 7,
-      "unique_batch_compression_bytes_saved": 108,
-      "max_delta_lcd_wire_bytes": 22711,
-      "max_delta_lcd_wire_us": 5677.8
+      "unique_batch_compression_bytes_saved": 107,
+      "max_delta_lcd_wire_bytes": 24010,
+      "max_delta_lcd_wire_us": 6002.5
     },
     {
       "clip": 1,
       "start_node": 0,
       "end_node": 1,
-      "frames": 51,
-      "duration_us": 1250000,
-      "hold_frames": 1,
-      "bytes": 626072,
-      "max_batch_bytes": 725,
-      "compressed_batches": 226,
-      "unique_batch_compression_bytes_saved": 5190,
-      "max_delta_lcd_wire_bytes": 33686,
-      "max_delta_lcd_wire_us": 8421.5
+      "frames": 81,
+      "duration_us": 2000000,
+      "hold_frames": 11,
+      "bytes": 848286,
+      "max_batch_bytes": 726,
+      "compressed_batches": 173,
+      "unique_batch_compression_bytes_saved": 4045,
+      "max_delta_lcd_wire_bytes": 33696,
+      "max_delta_lcd_wire_us": 8424.0
     },
     {
       "clip": 2,
@@ -83,12 +83,12 @@
       "frames": 123,
       "duration_us": 3050000,
       "hold_frames": 2,
-      "bytes": 925005,
-      "max_batch_bytes": 496,
-      "compressed_batches": 10,
-      "unique_batch_compression_bytes_saved": 140,
-      "max_delta_lcd_wire_bytes": 25629,
-      "max_delta_lcd_wire_us": 6407.2
+      "bytes": 927931,
+      "max_batch_bytes": 507,
+      "compressed_batches": 11,
+      "unique_batch_compression_bytes_saved": 150,
+      "max_delta_lcd_wire_bytes": 25694,
+      "max_delta_lcd_wire_us": 6423.5
     },
     {
       "clip": 3,
@@ -97,12 +97,12 @@
       "frames": 135,
       "duration_us": 3350000,
       "hold_frames": 14,
-      "bytes": 1095939,
-      "max_batch_bytes": 668,
-      "compressed_batches": 25,
-      "unique_batch_compression_bytes_saved": 328,
-      "max_delta_lcd_wire_bytes": 30814,
-      "max_delta_lcd_wire_us": 7703.5
+      "bytes": 1098448,
+      "max_batch_bytes": 665,
+      "compressed_batches": 27,
+      "unique_batch_compression_bytes_saved": 346,
+      "max_delta_lcd_wire_bytes": 31013,
+      "max_delta_lcd_wire_us": 7753.2
     },
     {
       "clip": 4,
@@ -111,12 +111,12 @@
       "frames": 437,
       "duration_us": 10900000,
       "hold_frames": 2,
-      "bytes": 2473208,
-      "max_batch_bytes": 1045,
-      "compressed_batches": 910,
-      "unique_batch_compression_bytes_saved": 36868,
-      "max_delta_lcd_wire_bytes": 33710,
-      "max_delta_lcd_wire_us": 8427.5
+      "bytes": 2684536,
+      "max_batch_bytes": 1033,
+      "compressed_batches": 925,
+      "unique_batch_compression_bytes_saved": 36708,
+      "max_delta_lcd_wire_bytes": 33448,
+      "max_delta_lcd_wire_us": 8362.0
     },
     {
       "clip": 5,
@@ -125,12 +125,12 @@
       "frames": 136,
       "duration_us": 3375000,
       "hold_frames": 2,
-      "bytes": 1746565,
+      "bytes": 1749753,
       "max_batch_bytes": 912,
-      "compressed_batches": 878,
-      "unique_batch_compression_bytes_saved": 22253,
-      "max_delta_lcd_wire_bytes": 41665,
-      "max_delta_lcd_wire_us": 10416.2
+      "compressed_batches": 867,
+      "unique_batch_compression_bytes_saved": 21706,
+      "max_delta_lcd_wire_bytes": 41643,
+      "max_delta_lcd_wire_us": 10410.8
     },
     {
       "clip": 6,
@@ -139,12 +139,12 @@
       "frames": 103,
       "duration_us": 2550000,
       "hold_frames": 3,
-      "bytes": 921722,
+      "bytes": 923470,
       "max_batch_bytes": 920,
       "compressed_batches": 548,
-      "unique_batch_compression_bytes_saved": 12294,
-      "max_delta_lcd_wire_bytes": 37863,
-      "max_delta_lcd_wire_us": 9465.8
+      "unique_batch_compression_bytes_saved": 12103,
+      "max_delta_lcd_wire_bytes": 37822,
+      "max_delta_lcd_wire_us": 9455.5
     },
     {
       "clip": 7,
@@ -153,12 +153,12 @@
       "frames": 205,
       "duration_us": 5100000,
       "hold_frames": 2,
-      "bytes": 2305062,
-      "max_batch_bytes": 942,
-      "compressed_batches": 769,
-      "unique_batch_compression_bytes_saved": 17553,
-      "max_delta_lcd_wire_bytes": 39994,
-      "max_delta_lcd_wire_us": 9998.5
+      "bytes": 2310216,
+      "max_batch_bytes": 944,
+      "compressed_batches": 746,
+      "unique_batch_compression_bytes_saved": 17141,
+      "max_delta_lcd_wire_bytes": 39985,
+      "max_delta_lcd_wire_us": 9996.2
     },
     {
       "clip": 8,
@@ -167,26 +167,26 @@
       "frames": 135,
       "duration_us": 3350000,
       "hold_frames": 0,
-      "bytes": 967785,
-      "max_batch_bytes": 410,
-      "compressed_batches": 6,
-      "unique_batch_compression_bytes_saved": 92,
-      "max_delta_lcd_wire_bytes": 22743,
-      "max_delta_lcd_wire_us": 5685.8
+      "bytes": 1007686,
+      "max_batch_bytes": 436,
+      "compressed_batches": 7,
+      "unique_batch_compression_bytes_saved": 104,
+      "max_delta_lcd_wire_bytes": 24181,
+      "max_delta_lcd_wire_us": 6045.2
     },
     {
       "clip": 9,
       "start_node": 1,
       "end_node": 0,
-      "frames": 51,
-      "duration_us": 1250000,
-      "hold_frames": 1,
-      "bytes": 626136,
+      "frames": 81,
+      "duration_us": 2000000,
+      "hold_frames": 11,
+      "bytes": 848363,
       "max_batch_bytes": 728,
-      "compressed_batches": 226,
-      "unique_batch_compression_bytes_saved": 5177,
-      "max_delta_lcd_wire_bytes": 33686,
-      "max_delta_lcd_wire_us": 8421.5
+      "compressed_batches": 176,
+      "unique_batch_compression_bytes_saved": 4095,
+      "max_delta_lcd_wire_bytes": 33664,
+      "max_delta_lcd_wire_us": 8416.0
     },
     {
       "clip": 10,
@@ -195,12 +195,12 @@
       "frames": 123,
       "duration_us": 3050000,
       "hold_frames": 2,
-      "bytes": 901019,
-      "max_batch_bytes": 506,
-      "compressed_batches": 5,
-      "unique_batch_compression_bytes_saved": 77,
-      "max_delta_lcd_wire_bytes": 25617,
-      "max_delta_lcd_wire_us": 6404.2
+      "bytes": 903512,
+      "max_batch_bytes": 508,
+      "compressed_batches": 6,
+      "unique_batch_compression_bytes_saved": 83,
+      "max_delta_lcd_wire_bytes": 25676,
+      "max_delta_lcd_wire_us": 6419.0
     },
     {
       "clip": 11,
@@ -209,12 +209,12 @@
       "frames": 135,
       "duration_us": 3350000,
       "hold_frames": 14,
-      "bytes": 1096216,
-      "max_batch_bytes": 665,
+      "bytes": 1098661,
+      "max_batch_bytes": 664,
       "compressed_batches": 25,
-      "unique_batch_compression_bytes_saved": 344,
-      "max_delta_lcd_wire_bytes": 30781,
-      "max_delta_lcd_wire_us": 7695.2
+      "unique_batch_compression_bytes_saved": 348,
+      "max_delta_lcd_wire_bytes": 30974,
+      "max_delta_lcd_wire_us": 7743.5
     },
     {
       "clip": 14,
@@ -223,12 +223,12 @@
       "frames": 103,
       "duration_us": 2550000,
       "hold_frames": 3,
-      "bytes": 1196404,
+      "bytes": 1198849,
       "max_batch_bytes": 919,
-      "compressed_batches": 540,
-      "unique_batch_compression_bytes_saved": 12843,
-      "max_delta_lcd_wire_bytes": 37828,
-      "max_delta_lcd_wire_us": 9457.0
+      "compressed_batches": 529,
+      "unique_batch_compression_bytes_saved": 12522,
+      "max_delta_lcd_wire_bytes": 37788,
+      "max_delta_lcd_wire_us": 9447.0
     }
   ]
 }

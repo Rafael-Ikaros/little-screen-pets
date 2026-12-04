@@ -1,84 +1,68 @@
 {
-  "software_restarts": [
-    {
-      "seed": 1487376529,
-      "samples": 128,
-      "first": [
-        0,
-        3,
-        6
-      ]
-    },
-    {
-      "seed": 4023729856,
-      "samples": 128,
-      "first": [
-        1,
-        9,
-        1
-      ]
-    }
-  ],
   "clocks": {
-    "core_hz": 128000000,
-    "rcu_cfg0": "0x83c000a",
-    "spi0_ctl0": "0x434f",
-    "spi1_ctl0": "0x34c"
+    "core_hz": 128000000
   },
-  "wall_seconds": 120.0,
-  "completed_frames": 4798,
-  "wall_fps": 39.983333333333334,
-  "fps_window_min_median_max": [
-    40.0,
-    40.0,
-    40.04
-  ],
-  "peak_frame_us_since_boot": 16634,
+  "wall_seconds": 150.0,
+  "completed_frames": 5999,
+  "wall_fps": 39.99333333333333,
+  "frame_counter_start": 4,
+  "frame_counter_end": 6003,
+  "peak_frame_us_since_boot": 16675,
   "misses_since_boot": 0,
   "errors": 0,
   "status": 0,
   "classes_since_boot": {
     "idle": {
-      "frames": 1340,
+      "frames": 1608,
       "misses": 0,
-      "peak_us": 11936
+      "peak_us": 11946
     },
     "walk": {
-      "frames": 1000,
+      "frames": 1200,
       "misses": 0,
-      "peak_us": 13380
+      "peak_us": 13557
     },
     "gesture": {
-      "frames": 244,
+      "frames": 488,
       "misses": 0,
-      "peak_us": 12243
+      "peak_us": 12225
     },
     "interact": {
-      "frames": 804,
+      "frames": 938,
       "misses": 0,
-      "peak_us": 14192
+      "peak_us": 14119
     },
     "rest": {
-      "frames": 775,
+      "frames": 872,
       "misses": 0,
-      "peak_us": 12376
+      "peak_us": 12119
     },
     "skill1": {
-      "frames": 135,
+      "frames": 270,
       "misses": 0,
-      "peak_us": 16073
+      "peak_us": 16093
     },
     "skill2": {
-      "frames": 204,
+      "frames": 220,
       "misses": 0,
-      "peak_us": 15496
+      "peak_us": 15398
     },
     "skill3": {
       "frames": 408,
       "misses": 0,
-      "peak_us": 16634
+      "peak_us": 16675
     }
   },
-  "resource_crc32": "F67F6A75",
+  "turn_frame_samples_after_timed_run": {
+    "left_turn": {
+      "completed_frame": 8650,
+      "draw_us": 12123
+    },
+    "right_turn": {
+      "completed_frame": 8986,
+      "draw_us": 12123
+    }
+  },
+  "resource_crc32": "0D288A6C",
   "firmware_hex_sha256": "c8d3677f40b16858deb53ff12cc22b8f9dc316eed697f3d26bd706cc35d8350a"
 }

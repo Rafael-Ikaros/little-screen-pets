@@ -53,6 +53,13 @@ const seatX = 122;
 const log=[];
 const extended = mixed || process.argv[4] === '--extended';
 
+// Sample only the eye tracks of the authored seated blink. This retains its
+// clipping meshes and closed-lash attachments while the body plays another pose.
+const sittingEyes = patrol ? data.findAnimation('Sit').timelines.filter(track => {
+    const part = data.bones[track.boneIndex] || data.slots[track.slotIndex];
+    return part && /^F_[LR]_Eye/.test(part.name);
+}) : [];
+
 // These gestures add local bone offsets to the sampled Relax or Sit pose.
 // Restore the exact locals after the world transform so unkeyed bones cannot
 // accumulate offsets across frames. The renderer consumes the world matrices.
@@ -64,7 +71,24 @@ function poseGesture(gesture, t) {
         bone[property] += delta;
     }
     const envelope = (rise, fall) => smooth(t / rise) * smooth((1 - t) / fall);
-    if (gesture === 'Wave') {
+    if (gesture === 'Glance') {
+        const gaze = smooth((t-.12)/.06) * smooth((.60-t)/.09);
+        const head = smooth((t-.18)/.16) * smooth((.75-t)/.20);
+        for (const side of ['L','R']) {
+            offset('F_'+side+'_Eyeball','y',5*gaze);
+            offset('F_'+side+'_Eyeball','x',2*gaze);
+        }
+        offset('F_Nose','y',3*head);
+        offset('F_Face','rotation',-4*head);
+    } else if (gesture === 'Drowse' || gesture === 'Wake') {
+        const closing = gesture === 'Drowse';
+        const closure = closing ? .52*smooth(t/.43)+.48*smooth((t-.64)/.28)
+            : 1-.27*smooth((t-.12)/.20)-.73*smooth((t-.39)/.41);
+        // Original Sit moves from open at 2.667 s to closed at 2.867 s.
+        for (const track of sittingEyes)
+            track.apply(actor,-1,(80+6*closure)/30,null,1,spine.MixBlend.replace,spine.MixDirection.mixIn);
+        offset('F_Face','rotation',-4*closure);
+    } else if (gesture === 'Wave') {
         const lift = envelope(.27, .30);
         const wave = Math.sin(4 * Math.PI * (t - .27) / .48) *
             smooth((t - .27) / .10) * smooth((.75 - t) / .12);
@@ -91,7 +115,7 @@ function poseGesture(gesture, t) {
     for (const [bone, property, value] of saved) bone[property] = value;
 }
 
-function* cue(name, ticks, heading=direction, gesture=null, nextEntry=null) {
+function* cue(name, ticks, heading=direction, gesture=null, nextEntry=null, rate=1) {
     const startOrigin=originY, incomingSpeed=stepSpeed;
     const isTurn = heading!==direction;
     direction=heading;
@@ -100,7 +124,7 @@ function* cue(name, ticks, heading=direction, gesture=null, nextEntry=null) {
     for(let tick=0;tick<ticks;tick++) {
         const blend=smooth((tick+1)/restFrames);
         originY=startOrigin+((furnitureOrigin[name] ?? 216)-startOrigin)*blend;
-        state.update(frameNumber===0?0:1/fps);
+        state.update(frameNumber===0?0:rate/fps);
         state.apply(actor);
         if (gesture) poseGesture(gesture, tick / (ticks - 1));
         else actor.updateWorldTransform();
@@ -371,7 +395,7 @@ function* park() {
 }
 
 function* walk() {
-    yield* cue('Move',36);
+    yield* cue('Move',56,direction,null,null,36/56);
     yield* park();
 }
 
@@ -387,7 +411,7 @@ function* patrolClips() {
         const actions = [
             function* () {
                 // The first canonical frame samples time zero of this loop.
-                yield* cue('Relax',clipFrames('Relax'));
+                yield* cue('Relax',clipFrames('Relax'),direction,'Glance');
             },
             function* () {
                 // Measure the planted stride and the deceleration from the same
@@ -396,7 +420,13 @@ function* patrolClips() {
                 for (const pose of walk()) stop=pose.x;
                 for (const _ of canonical(node)) {}
                 const ratio = (anchors[other].x-anchor.x)/(stop-anchor.x);
-                for (const pose of walk()) yield {...pose, x:anchor.x+(pose.x-anchor.x)*ratio};
+                let settled;
+                for (const pose of walk()) {
+                    settled = {...pose, x:anchor.x+(pose.x-anchor.x)*ratio};
+                    yield settled;
+                }
+                // Keep the planted pose briefly before taking the opposite heading.
+                for (let i=0;i<10;i++) yield settled;
             },
             function* () {
                 yield* cue('Relax',108,direction,node===0?'Wave':'Listen');
@@ -408,9 +438,10 @@ function* patrolClips() {
             },
             function* () {
                 yield* cue('Sit',clipFrames('Sit')+24);
-                yield* cue('Sit',124,direction,'SwingFeet');
+                yield* cue('Sit',84,direction,'SwingFeet');
+                yield* cue('Sit',40,direction,'Drowse');
                 yield* cue('Sleep',clipFrames('Sleep'));
-                yield* cue('Sit',48);
+                yield* cue('Sit',48,direction,'Wake');
                 yield* park();
             },
             () => patrolCast(0),

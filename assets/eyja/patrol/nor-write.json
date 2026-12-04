@@ -1,8 +1,11 @@
 {
   "address": 65536,
-  "bytes": 15849207,
-  "erased_sectors": 3870,
-  "sha256": "8ef9646fe2b4a22a8dce36406d418c8277a7a7378ccfcaa28b0fecc0c22887cd",
+  "bytes": 16607350,
+  "sectors": 4055,
+  "already_matched": 3481,
+  "reprogrammed_on_resume": 574,
+  "sha256": "c38276b3621cbb3ad4f29265c3bd01fd9a516bc4e3f36a1375ae3a2f4f5a9c6a",
+  "payload_crc32": "0D288A6C",
   "verified": true,
   "verification": "crc32"
 }
