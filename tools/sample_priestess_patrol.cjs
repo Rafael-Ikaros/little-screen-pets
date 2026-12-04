@@ -9,7 +9,7 @@ const atlas=new s.TextureAtlas(fs.readFileSync(path.join(dir,'rig.atlas'),'utf8'
 const data=new s.SkeletonJson(new s.AtlasAttachmentLoader(atlas)).readSkeletonData(JSON.parse(fs.readFileSync(path.join(dir,'rig.json'))));
 const actor=new s.Skeleton(data);
 const fps=40, frames=[];
-const eggFrames=92;
+const eggFrames=96;
 let seed=initialSeed===undefined ? require('node:crypto').randomBytes(4).readUInt32LE() : Number(initialSeed)>>>0;
 let x=85, heading=1;
 const rand=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);

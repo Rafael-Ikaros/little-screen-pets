@@ -218,8 +218,17 @@ def story_portrait():
 
 
 def glitch_close_up(scene,bg,portrait,tick):
-    if tick in (0,91):
+    if tick in (0,95):
         return scene
+    if tick<=4:
+        # Briefly turn only the departing silhouette into CRT phosphor lines.
+        coverage=np.minimum(cv2.absdiff(scene,bg).max(axis=2)/16,1)
+        column=(np.arange(scene.shape[1])//S+tick//2)%4
+        phosphor=np.array([[51,40,49],[111,88,102],[202,166,187],[100,76,94]])[column]
+        striped=.28*scene+.72*phosphor[None,:,:]
+        strength=coverage*(1,1,.72,.36)[tick-1]
+        return (bg+(striped-bg)*strength[:,:,None]).astype(np.uint8)
+    tick-=4
     if tick<=30 or tick>=88:
         return bg
     # Interlace four fields to keep each LCD update within its 25 ms slot.
@@ -320,7 +329,7 @@ def render(path,nap_preview=False,*,rgb_output=None):
             raise ValueError("Surprise did not start on the held pose")
         if p.get("eggTick")==0:
             held=frame
-        if p.get("eggTick")==91 and not np.array_equal(frame,held):
+        if p.get("eggTick")==95 and not np.array_equal(frame,held):
             raise ValueError("Surprise did not return to the held pose")
         last=frame
         if rgb_output is not None:
