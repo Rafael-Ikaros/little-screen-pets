@@ -130,7 +130,7 @@ function activity(name) {
             tiltHead(p,-12*nod);
         } else if(name==='Nap') {
             // SwingFeet has finished before the first sleepy nod. Wake up seated.
-            const t=(i-131)/fps;
+            const t=(i-159)/fps; // standing lead-in + 34 seated frames + 124 swing frames
             const drowse=smooth(t/1.25)*smooth((4.35-t)/.72);
             const breath=1.2*Math.sin(2*Math.PI*t/2.5)*drowse;
             tiltHead(p,-16*drowse+breath);

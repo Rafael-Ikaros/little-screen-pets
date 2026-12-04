@@ -438,7 +438,7 @@ if (sampling) {
         yield* canonical(0);
         if(name==='SeatSequence' || name==='NapSequence') {
             yield* cue('Sit',34);
-            yield* cue('Sit',96,1,'SwingFeet');
+            yield* cue('Sit',124,1,'SwingFeet');
             if(name==='NapSequence') yield* cue('Sit',176);
             yield* cue('Sit',24);
             yield* cue('Relax',17);

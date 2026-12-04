@@ -215,16 +215,13 @@ def build(motion):
                         seat_progress=(216-frame["origin"])/48
                         seated=seat_progress
                         ground=min(leg[-1][1] for leg in neutral)-.42*hip_drop+(.42*hip_travel-48*.79)*seat_progress
-                        release=smooth((fold-.32)/.61)
-                        for leg,standing in zip(legs,neutral):
-                            knee=leg[1]
-                            leg[1]=(knee[0]+5*fold,knee[1]+8*fold)
+                        for leg in legs:
+                            # Keep the source thigh angle and horizontal ankle path.
+                            # Only lift the boots enough to clear the deck while seated.
                             for j in (2,3):
                                 px,py=leg[j]
-                                # Hold the shoe until weight starts transferring to the seat.
                                 floor=ground+(10 if j==2 else 0)
-                                leg[j]=(standing[j][0]+release*(px-standing[j][0]),
-                                        max(floor,py+13*fold))
+                                leg[j]=(px,max(floor,py+9*fold))
                     bone_tracks["stage"].setdefault("translate",[]).append({"time":t,"y":round(ground,4)})
                 yaw=1
             else:
@@ -242,6 +239,9 @@ def build(motion):
                     clearance=legs[i][-1][1]-min(leg[-1][1] for leg in legs)
                     swing=max(seated,float(smooth((clearance-.6)/4)))
                     angle=np.clip(frame[foot][2]-ref[foot][2],-30,25)*swing
+                    # A dangling boot follows the ankle. Applying the full IK rotation
+                    # about its sole cancels most of the movement at the boot opening.
+                    angle*=1-.90*seated
                 v=vertices(legs[i],i,angle,yaw)
                 if action=="Turn":
                     slot_tracks[name]={"attachment":[{"time":0,"name":name},{"time":.375,"name":name+"Back"}]}
