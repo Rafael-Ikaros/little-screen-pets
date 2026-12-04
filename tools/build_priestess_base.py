@@ -108,7 +108,7 @@ def strip_attachment(rows,points,path):
             "triangles":triangles,"vertices":rounded(points),"hull":len(rows)*2}
 
 
-def vertices(pose,i,shoe_angle=0,yaw=1):
+def vertices(pose,i,shoe_angle=0,yaw=1,seated=0):
     hip,knee,_,sole=np.asarray(pose)
     width=(20+i)*(.81+.19*abs(yaw))
     # The ankle strap starts at 61.5% of this particular drawing. Preserve
@@ -120,11 +120,13 @@ def vertices(pose,i,shoe_angle=0,yaw=1):
     if i==0:
         # The far foot stands further into the deck. Project the foot and knee
         # into that plane while keeping the gait's physical contact keys intact.
-        depth_offset=np.array([5*yaw,4.5])
+        # Eyja's standing rear outsole is one LCD row above the front one.
+        # Keep the horizontal stagger; ease into the dangling pose off the deck.
+        depth_offset=np.array([5*yaw,1.25+3.25*seated])
         knee=knee+.4*depth_offset
         sole=sole+depth_offset
         # Show the far boot in three-quarter view, with its toe nearer the viewer.
-        boot_axis=.84*right+.12*yaw*down
+        boot_axis=.84*right+(.02+.10*seated)*yaw*down
     height=width*132/54
     def shoe_row(v):
         return sole+height*(v-1)*down
@@ -271,7 +273,7 @@ def build(motion):
                     # A dangling boot follows the ankle. Applying the full IK rotation
                     # about its sole cancels most of the movement at the boot opening.
                     angle*=1-.90*seated
-                v=vertices(legs[i],i,angle,yaw)
+                v=vertices(legs[i],i,angle,yaw,seated)
                 if action=="Turn":
                     slot_tracks[name]={"attachment":[{"time":0,"name":name},{"time":.375,"name":name+"Back"}]}
                 delta=seated_strip(v)-seated_rest[i] if sitting else v-rest[i]
