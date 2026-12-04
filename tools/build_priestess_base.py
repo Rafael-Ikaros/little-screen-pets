@@ -108,10 +108,11 @@ def pose(frame,rest):
         legs.append([hip,knee,ankle,sole])
     head=(np.array(frame["F_Face"])-rest["F_Face"])
     hip=(np.array(frame["F_Hip"])-rest["F_Hip"])
-    return legs, [[hip[0]*.39,75+hip[1]*.42,hip[2]*.58],[head[0]*.39,134+head[1]*.42,head[2]*.85]]
+    return legs, [[hip[0]*.39,75.5+hip[1]*.42,hip[2]*.58],[head[0]*.39,134+head[1]*.42,head[2]*.85]]
 
 
-UPPER_SIZES=((71,72),(85,94))
+UPPER_SIZES=((71,73),(85,94))
+COLLAR_OVERLAP=1.5  # LCD pixels. The inked jaw edge lies in front of the rim.
 
 
 def fit_jaw(upper,yaw):
@@ -124,9 +125,8 @@ def fit_jaw(upper,yaw):
                          part[1]+dx*math.sin(a)+dy*math.cos(a)])
     collar=anchor(coat,0,(.5-.026)*UPPER_SIZES[0][1])
     jaw=anchor(head,.053*yaw*UPPER_SIZES[1][0],(-.270+.018*abs(yaw))*UPPER_SIZES[1][1])
-    correction=.80*(collar+np.array([yaw,1.25])-jaw)
-    head[0]+=correction[0]
-    head[1]+=correction[1]
+    head[0]+=.80*(collar[0]+yaw-jaw[0])
+    head[1]+=collar[1]-COLLAR_OVERLAP-jaw[1]
 
 
 def rounded(values):

@@ -6,7 +6,7 @@ import re
 import cv2
 import numpy as np
 
-from build_priestess_base import OUT, ROWS, UPPER_SIZES
+from build_priestess_base import COLLAR_OVERLAP, OUT, ROWS, UPPER_SIZES
 
 S=2
 
@@ -121,29 +121,6 @@ def sleepy_eyes(head,closure):
     return out
 
 
-def neck(image,head,coat,side):
-    # Quad corners in Spine order (bottom-left, top-left, top-right, bottom-right).
-    # Join the underside of the jaw to the opening of the high collar, even
-    # when the head and coat rotate independently. side interpolates the views.
-    def at(quad,u,v):
-        return quad[1]+u*(quad[2]-quad[1])+v*(quad[0]-quad[1])
-    jaw=.50+.053*side
-    depth=.746-.025*side
-    a=at(head,jaw-.047,depth-.004)
-    b=at(head,jaw+.049,depth)
-    c=at(coat,.547,.026)
-    d=at(coat,.453,.026)
-    # A lowered chin may meet the collar; a reversed neck quad would paint over the face.
-    if (c[1]+d[1])<=(a[1]+b[1]): return
-    def fill(points,col):
-        cv2.fillConvexPoly(image,np.rint(np.array(points)*16).astype(np.int32),col,cv2.LINE_AA,4)
-    fill([a,b,c,d],(73,65,74))
-    aa=.90*a+.10*b;bb=.90*b+.10*a
-    cc=.90*c+.10*d;dd=.90*d+.10*c
-    fill([aa,bb,cc,dd],(174,183,211))
-    fill([.58*aa+.42*dd,.65*bb+.35*cc,cc,dd],(199,210,233))
-
-
 def paint(slot,p,art,front=False):
     name=slot["name"]
     lid=round(16*p.get("eyes",0))
@@ -207,21 +184,17 @@ def close_up(scene,bg,p,tick,pieces):
     frontal=edge>=4
     image=cv2.warpAffine(bg if frontal else scene,camera,(240*S,240*S),borderMode=cv2.BORDER_REPLICATE)
     if frontal:
-        quads=[]
         layers=[]
         # Face-on artwork has a centered jaw; seat the collar directly beneath it.
-        centers[0]=centers[1]+[0,.270*UPPER_SIZES[1][1]+1.25+.474*UPPER_SIZES[0][1]]
+        centers[0]=centers[1]+[0,.270*UPPER_SIZES[1][1]-COLLAR_OVERLAP+.474*UPPER_SIZES[0][1]]
         for piece,center,(w,h) in zip(pieces,[*centers,centers[1]],[*UPPER_SIZES,UPPER_SIZES[1]]):
             left,top=(center-np.array([w,h])/2)*S*zoom+shift
-            right=left+w*S*zoom; bottom=top+h*S*zoom
-            quads.append(np.array([(left,bottom),(left,top),(right,top),(right,bottom)]))
             matrix=np.array([[w*S*zoom/piece.shape[1],0,left],[0,h*S*zoom/piece.shape[0],top]])
             layer=cv2.warpAffine(piece,matrix,(240*S,240*S))
             layers.append(layer)
         def over(layer):
             image[:]=np.minimum(255,layer[:,:,:3]+image*(1-layer[:,:,3:]/255)).astype(np.uint8)
         over(layers[1])
-        neck(image,quads[1],quads[0],0)
         over(layers[0])
         over(layers[2])
     return image
@@ -270,13 +243,6 @@ def render(path,nap_preview=False):
                 slip=max(slip,delta[0]);slips_y=max(slips_y,delta[1])
         if p["stance"] is None:
             previous=None
-        quads=[]
-        for slot in p["slots"][-2:]:
-            v=np.array(slot["verts"]).reshape(4,2)
-            v[:,0]=(p["x"]+p["heading"]*v[:,0])*S
-            v[:,1]=(216+ground(p)-v[:,1])*S
-            quads.append(v)
-        neck(canvas,quads[1],quads[0],int(p["slots"][-1]["name"][-1])/8)
         for i in (2,3):  # collar, then the face and front locks
             crop,layer=paint(p["slots"][i],p,art,front=i==3)
             canvas[crop]=np.minimum(255,layer[:,:,:3]+canvas[crop]*(1-layer[:,:,3:]/255)).astype(np.uint8)
