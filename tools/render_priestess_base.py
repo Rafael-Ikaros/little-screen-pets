@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import cv2
 import numpy as np
+from scipy.interpolate import LinearNDInterpolator
 
 from build_priestess_base import COLLAR_OVERLAP, KNEE_ROWS, OUT, ROWS, UPPER_SIZES
 
@@ -79,6 +80,7 @@ def load_art():
         if name.startswith(("head","lid")):
             side=1 if name.startswith("lid") else int(name[-1])/8
             result[name+"Front"]=front_locks(im,side)
+    result["lookViews"]=head_turn_views(result["head8"],result["head0"])
     return result
 
 
@@ -121,22 +123,50 @@ def sleepy_eyes(head,closure):
     return out
 
 
-def looking_head(src,face,gaze):
-    # Columns of the side drawing at the fringe, eye corners and cheek.
-    # Move the landmarks towards the frontal view; sample just one drawing.
-    h,w=src.shape[:2]
-    x=np.arange(w,dtype=np.float32)
-    y=np.arange(h,dtype=np.float32)
-    side=np.array([0,24,52,72,111,135,154,164,169])
-    frontal=np.array([0,14,27,43,80,104,136,156,169])
-    yaw=np.interp(y,[0,25,65,103,126,150,192],[.18,.55,.86,1,1,.69,.24])
-    maps=np.array([np.interp(x,side+(frontal-side)*a,side) for a in face*yaw],np.float32)
-    # Shift the irises first, keeping the lash line, eye corners and fringe fixed.
-    eye_height=np.maximum(0,1-((y-110)/11)**2)[:,None]
-    for center,radius in ((93,18),(145,8)):
-        window=np.maximum(0,1-((maps-center)/radius)**2)
-        maps+=3.6*(gaze-.55*face)*window*eye_height
-    return cv2.remap(src,maps,np.broadcast_to(y[:,None],maps.shape),cv2.INTER_LINEAR)
+def head_turn_views(side,front):
+    # Paired ink landmarks in atlas pixels: hair band, fringe, eye corners,
+    # iris centers, mouth, jaw and the lower ends of the hair.
+    pairs=np.float32([
+        (0,0,0,0),(169,0,169,0),(0,192,0,192),(169,192,169,192),
+        (79,6,58,5),(113,20,86,22),(68,44,37,44),(143,38,126,36),
+        (90,83,60,82),(113,108,80,110),(146,64,115,63),
+        (71,106,40,107),(97,112,59,113),(111,107,73,107),
+        (134,105,103,106),(144,111,115,112),(154,101,132,105),
+        (80,137,49,139),(126,136,87,139),(147,135,123,137),
+        (111,147,86,150),(33,168,27,166),(79,190,53,190),(136,182,122,182),
+        (12,107,10,108),(165,110,158,110)])
+    a,b=pairs[:,:2],pairs[:,2:]
+    y,x=np.mgrid[:side.shape[0],:side.shape[1]].astype(np.float32)
+    grid=np.dstack((x,y))
+    flow=cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_MEDIUM)
+    views=[side]
+    for i in range(1,32):
+        t=i/32
+        warp=LinearNDInterpolator(a*(1-t)+b*t,b-a)(grid).astype(np.float32)
+        left=cv2.remap(side,grid-t*warp,None,cv2.INTER_LINEAR)
+        right=cv2.remap(front,grid+(1-t)*warp,None,cv2.INTER_LINEAR)
+        # Register residual ink detail before blending, especially thin lashes.
+        luma=cv2.cvtColor(left,cv2.COLOR_BGRA2GRAY)
+        ruma=cv2.cvtColor(right,cv2.COLOR_BGRA2GRAY)
+        lr=flow.calc(luma,ruma,None)
+        rl=flow.calc(ruma,luma,None)
+        left=cv2.remap(left,grid-t*lr,None,cv2.INTER_LINEAR)
+        right=cv2.remap(right,grid-(1-t)*rl,None,cv2.INTER_LINEAR)
+        views.append(cv2.addWeighted(left,1-t,right,t,0))
+    return views+[front]
+
+
+def looking_head(views,face,gaze):
+    pos=32*face
+    i=int(pos)
+    src=cv2.addWeighted(views[i],1-(pos-i),views[min(i+1,32)],pos-i,0)
+    # Eyes lead the head on the way in, and break contact first on the way out.
+    y,x=np.mgrid[:src.shape[0],:src.shape[1]].astype(np.float32)
+    mask=np.zeros_like(x)
+    for cx,r in ((97-38*face,12),(144-29*face,7+4*face)):
+        mask+=np.maximum(0,1-((x-cx)/r)**2)*np.maximum(0,1-((y-112)/10)**2)
+    shift=mask*(gaze-face)
+    return cv2.remap(src,x+3*shift,y+2.5*shift,cv2.INTER_LINEAR)
 
 
 def paint(slot,p,art,front=False):
@@ -145,7 +175,9 @@ def paint(slot,p,art,front=False):
     key=f"lid{lid}" if lid and name=="head8" else name.removesuffix("Back").removesuffix("Sit")
     src=art[key+("Front" if front else "")]
     if name=="head8" and "look" in p:
-        src=looking_head(src,**p["look"])
+        src=looking_head(art["lookViews"],**p["look"])
+        if front:
+            src=front_locks(src,1-p["look"]["face"])
     v=np.float32(slot["verts"]).reshape(-1,2)
     v[:,0]=(p["x"]+p["heading"]*v[:,0])*S
     v[:,1]=(216+ground(p)-v[:,1])*S

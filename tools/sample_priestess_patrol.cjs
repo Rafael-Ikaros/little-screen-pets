@@ -116,7 +116,7 @@ function activity(name) {
         if(name==='LookAtYou') {
             const t=i/fps;
             const turn=(start,arrive,leave,end)=>smooth((t-start)/(arrive-start))*smooth((end-t)/(end-leave));
-            details.look={gaze:turn(.05,.22,1.63,1.87),face:turn(.14,.83,1.78,2.46)};
+            details.look={gaze:turn(.04,.24,1.40,1.77),face:turn(.17,.87,1.54,2.52)};
             // The Listen clip has a pronounced sideways tilt. Keep a little of
             // that motion when she makes eye contact, pivoting at the collar.
             const head=p.slots[3].verts;
