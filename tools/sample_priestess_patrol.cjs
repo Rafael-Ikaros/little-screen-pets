@@ -113,17 +113,26 @@ function activity(name) {
     for(let i=0;i<count;i++) {
         const p=pose(clip,i/fps);
         const details={ground:p.ground};
-        if(name==='LookAtYou' || name==='ReadTerminal') {
+        if(name==='LookAtYou') {
+            const t=i/fps;
+            const turn=(start,arrive,leave,end)=>smooth((t-start)/(arrive-start))*smooth((end-t)/(end-leave));
+            details.look={gaze:turn(.05,.22,1.63,1.87),face:turn(.14,.83,1.78,2.46)};
+            // The Listen clip has a pronounced sideways tilt. Keep a little of
+            // that motion when she makes eye contact, pivoting at the collar.
+            const head=p.slots[3].verts;
+            const roll=Math.atan2(head[5]-head[3],head[4]-head[2])*180/Math.PI;
+            tiltHead(p,-.62*roll*details.look.face);
+            // The shoulders follow the gaze. Keep the collar at its attachment
+            // and let the tablet and both hands travel together below it.
+            const follow=turn(.27,.98,1.92,2.61);
+            const coat=p.slots[2].verts, collarY=(coat[3]+coat[5])/2;
+            for(let j=0;j<coat.length;j+=2) coat[j]+=.055*(coat[j+1]-collarY)*follow;
+        } else if(name==='ReadTerminal') {
             // Eyja's Listen gesture enters on the first 30% and releases over the last 32%.
             const u=Math.max(0,(i-1)/(count-15));
             const focus=smooth(u/.30)*smooth((1-u)/.32);
-            if(name==='LookAtYou') {
-                p.slots[3].name='head'+Math.round(8*(1-focus));
-                p.slots[2].name='coat'+Math.round(8*(1-focus));
-            } else {
-                tiltHead(p,-21*focus);
-                details.terminal={open:focus,progress:Math.min(u,1)};
-            }
+            tiltHead(p,-21*focus);
+            details.terminal={open:focus,progress:Math.min(u,1)};
         } else if(name==='Acknowledge') {
             const t=i/fps;
             const nod=Math.sin(Math.PI*smooth((t-.50)/.86))+.48*Math.sin(Math.PI*smooth((t-1.39)/.76));

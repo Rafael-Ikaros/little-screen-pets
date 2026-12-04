@@ -121,11 +121,31 @@ def sleepy_eyes(head,closure):
     return out
 
 
+def looking_head(src,face,gaze):
+    # Columns of the side drawing at the fringe, eye corners and cheek.
+    # Move the landmarks towards the frontal view; sample just one drawing.
+    h,w=src.shape[:2]
+    x=np.arange(w,dtype=np.float32)
+    y=np.arange(h,dtype=np.float32)
+    side=np.array([0,24,52,72,111,135,154,164,169])
+    frontal=np.array([0,14,27,43,80,104,136,156,169])
+    yaw=np.interp(y,[0,25,65,103,126,150,192],[.18,.55,.86,1,1,.69,.24])
+    maps=np.array([np.interp(x,side+(frontal-side)*a,side) for a in face*yaw],np.float32)
+    # Shift the irises first, keeping the lash line, eye corners and fringe fixed.
+    eye_height=np.maximum(0,1-((y-110)/11)**2)[:,None]
+    for center,radius in ((93,18),(145,8)):
+        window=np.maximum(0,1-((maps-center)/radius)**2)
+        maps+=3.6*(gaze-.55*face)*window*eye_height
+    return cv2.remap(src,maps,np.broadcast_to(y[:,None],maps.shape),cv2.INTER_LINEAR)
+
+
 def paint(slot,p,art,front=False):
     name=slot["name"]
     lid=round(16*p.get("eyes",0))
     key=f"lid{lid}" if lid and name=="head8" else name.removesuffix("Back").removesuffix("Sit")
     src=art[key+("Front" if front else "")]
+    if name=="head8" and "look" in p:
+        src=looking_head(src,**p["look"])
     v=np.float32(slot["verts"]).reshape(-1,2)
     v[:,0]=(p["x"]+p["heading"]*v[:,0])*S
     v[:,1]=(216+ground(p)-v[:,1])*S
