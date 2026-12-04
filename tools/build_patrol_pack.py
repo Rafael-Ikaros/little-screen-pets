@@ -402,9 +402,9 @@ def release_encoder():
 
 
 def build(source=SOURCE, output=OUTPUT, lcd_spi_hz=18_000_000, compact=False,
-          *, release=False, include=()):
+          *, release=False, include=(), clip_ids=None):
     if release:
-        active_ids = set(RELEASE_IDS).union(include)
+        active_ids = set(RELEASE_IDS if clip_ids is None else clip_ids).union(include)
         lcd_spi_hz = 32_000_000
         compact = True
         bridge = 2

@@ -6,6 +6,7 @@
 | --- | --- | --- | --- |
 | 纯烬艾雅法拉 | 在两个站位间走走停停，偶尔互动、坐卧或拿出法杖，随机施放三种技能 | [漫步与施法](assets/eyja/patrol/preview.webm) | [漫步与随机施法包](assets/eyja/patrol/patrol.bin) |
 | 伊卡洛斯 | 从 18 段动作中选择，包含轻悬浮和小幅舒展羽翼 | [随机动作](assets/ikaros/quiet-wings/random-demo.webm) · [动作总览](assets/ikaros/quiet-wings/all-18.png) | [小幅羽翼包](assets/ikaros/quiet-wings/ikaros-40-delta.bin) |
+| 普瑞赛斯 | 在甲板上走动，停步对视、查看终端、坐下晃腿或打盹，偶尔触发突脸彩蛋 | [素材包解码预览](assets/priestess/base-style/board-preview.webm) | [全身漫步包（待实测）](assets/priestess/base-style/patrol.bin) |
 
 ## 实板表现
 
@@ -23,6 +24,7 @@
 | 外闪素材 | 配套片内程序 |
 | --- | --- |
 | 纯烬艾雅法拉 | [patrol-128mhz.hex](firmware/images/patrol-128mhz.hex) |
+| 普瑞赛斯（全身漫步） | [patrol-128mhz.hex](firmware/images/patrol-128mhz.hex) |
 | 伊卡洛斯 | [player-v2-128mhz.hex](firmware/images/player-v2-128mhz.hex) |
 
 使用 DAP-Link 时，由外部 5 V 给板子供电，调试器连接 GND、SWDIO、SWCLK，调试器的 3.3 V 供电线悬空。以下示例在仓库根目录运行，使用 Python、pyOCD 和随仓库提供的 RAM 写入程序。先读取芯片信息并确认 JEDEC ID 为 `C84018`。

@@ -1,0 +1,62 @@
+"""Bake the accepted full-body rig into a v3 offline patrol pack."""
+import argparse
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+
+import cv2
+import numpy as np
+
+import build_patrol_pack
+from render_priestess_base import OUT, render
+
+
+def board_preview(package):
+    data=package.read_bytes()
+    colors=build_patrol_pack.expanded_rgb(np.frombuffer(data,"<u2",256,64)).astype(np.uint8)
+    dest=package.with_name("board-preview.webm")
+    writer=cv2.VideoWriter(str(dest),cv2.VideoWriter_fourcc(*"VP90"),40,(240,240))
+    if not writer.isOpened():
+        raise RuntimeError("Cannot open board preview")
+    node=0
+    total=0
+    try:
+        for clip in (0,2,3,1,8,11,9,4,5,1,10,12,9):
+            assert clip//8==node
+            _,count,table,_=build_patrol_pack.CLIP.unpack_from(data,576+16*clip)
+            for i in range(count):
+                start,flags=build_patrol_pack.FRAME.unpack_from(data,table+8*i)
+                if i==0:
+                    assert flags & build_patrol_pack.KEY
+                    pixels=np.frombuffer(data,np.uint8,57600,start).reshape(240,240).copy()
+                    continue
+                if flags:
+                    build_patrol_pack.decode_delta(data[start:start+flags],pixels)
+                writer.write(cv2.cvtColor(colors[pixels],cv2.COLOR_RGB2BGR))
+                total+=1
+            if clip%8==1:
+                node^=1
+    finally:
+        writer.release()
+    check=cv2.VideoCapture(str(dest))
+    assert check.get(5)==40 and sum(1 for _ in iter(lambda:check.read()[0],False))==total
+    check.release()
+
+
+def bake(runtime):
+    with TemporaryDirectory() as temp:
+        staging=Path(temp)
+        sampler=Path(__file__).with_name("sample_priestess_patrol.cjs")
+        subprocess.run(["node", sampler, runtime, staging, "1735", "--board"],check=True)
+        ids=sorted(int(p.stem) for p in staging.glob("*.json"))
+        for i in ids:
+            with (staging/f"{i}.rgb").open("wb") as raw:
+                render(staging/f"{i}.json",rgb_output=raw)
+        build_patrol_pack.build(staging,OUT/"patrol.bin",release=True,clip_ids=ids)
+    board_preview(OUT/"patrol.bin")
+
+
+if __name__=="__main__":
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("runtime",type=Path)
+    bake(parser.parse_args().runtime)

@@ -259,7 +259,7 @@ def close_up(scene,bg,p,tick,pieces):
     return image
 
 
-def render(path,nap_preview=False):
+def render(path,nap_preview=False,*,rgb_output=None):
     poses=json.loads(path.read_text())
     bg=cv2.imread(str(OUT.parent/"deck/art/deck.jpg"))
     bg=cv2.GaussianBlur(cv2.resize(bg,(240*S,240*S)),(5,5),1.1)
@@ -269,8 +269,8 @@ def render(path,nap_preview=False):
     pieces=front_art()
     events=[]
     turns=[]
-    writer=cv2.VideoWriter(str(OUT/"preview.webm"),cv2.VideoWriter_fourcc(*"VP90"),40,(240,240))
-    if not writer.isOpened():
+    writer=None if rgb_output is not None else cv2.VideoWriter(str(OUT/"preview.webm"),cv2.VideoWriter_fourcc(*"VP90"),40,(240,240))
+    if writer is not None and not writer.isOpened():
         raise RuntimeError("VP9 encoding unavailable")
     nap_writer=None
     if nap_preview:
@@ -324,11 +324,16 @@ def render(path,nap_preview=False):
         if p.get("eggTick")==43 and not np.array_equal(frame,held):
             raise ValueError("Surprise did not return to the held pose")
         last=frame
+        if rgb_output is not None:
+            rgb_output.write(cv2.cvtColor(frame,cv2.COLOR_BGR2RGB).tobytes())
+            continue
         if n==0:
             cv2.imwrite(str(OUT/"standing.png"),frame)
         writer.write(frame)
         if nap_writer and n in window:
             nap_writer.write(frame)
+    if rgb_output is not None:
+        return
     writer.release()
     if nap_writer:
         nap_writer.release()

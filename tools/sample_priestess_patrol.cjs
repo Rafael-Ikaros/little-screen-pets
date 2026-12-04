@@ -149,6 +149,34 @@ function activity(name) {
     }
 }
 
+// Board clips meet at two exact standing poses. The firmware picks an edge
+// at runtime; the egg occupies its timed-event slot, never a baked-in timer.
+if(process.argv[5]==='--board') {
+    fs.mkdirSync(destination,{recursive:true});
+    due=Infinity;
+    const anchors=[83,122]; // second anchor is the equipment case
+    const activities=[['Relax','Move','LookAtYou','ReadTerminal','Acknowledge','Egg'],
+                      ['Relax','Move','LookAtYou','Sit','Nap']];
+    for(const [node,names] of activities.entries()) for(const [id,name] of names.entries()) {
+        frames.length=0; x=anchors[node]; heading=node===0?1:-1;
+        emit(home,'Relax');
+        if(name==='Relax') pause();
+        else if(name==='Move') {
+            const target=anchors[1-node];
+            walk(Math.abs(target-x));
+            const scale=(target-anchors[node])/(x-anchors[node]);
+            for(const f of frames) f.x=anchors[node]+scale*(f.x-anchors[node]);
+            x=target;heading=-heading;
+            frames.at(-1).x=x;
+        } else if(name==='Egg') {
+            for(let eggTick=0;eggTick<44;eggTick++) emit(home,'Relax',null,{eggTick});
+        } else activity(name);
+        emit(home,'Relax');
+        fs.writeFileSync(path.join(destination,(8*node+id)+'.json'),JSON.stringify(frames));
+    }
+    return;
+}
+
 let bag=[];
 let previousActivity;
 function drawActivity() {
