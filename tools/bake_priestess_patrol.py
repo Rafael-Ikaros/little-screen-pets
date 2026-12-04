@@ -20,7 +20,11 @@ def board_preview(package):
         raise RuntimeError("Cannot open board preview")
     node=0
     total=0
+    excerpt=cv2.VideoWriter(str(package.with_name("glitch-preview.webm")),cv2.VideoWriter_fourcc(*"VP90"),40,(240,240))
+    after_egg=0
     try:
+        if not excerpt.isOpened():
+            raise RuntimeError("Cannot open close-up preview")
         for clip in (0,2,3,1,8,11,9,4,5,1,10,12,9):
             assert clip//8==node
             _,count,table,_=build_patrol_pack.CLIP.unpack_from(data,576+16*clip)
@@ -32,12 +36,20 @@ def board_preview(package):
                     continue
                 if flags:
                     build_patrol_pack.decode_delta(data[start:start+flags],pixels)
-                writer.write(cv2.cvtColor(colors[pixels],cv2.COLOR_RGB2BGR))
+                frame=cv2.cvtColor(colors[pixels],cv2.COLOR_RGB2BGR)
+                writer.write(frame)
+                if clip==4 and i>=count-24 or clip==5 or after_egg:
+                    excerpt.write(frame)
+                if after_egg:
+                    after_egg-=1
                 total+=1
+            if clip==5:
+                after_egg=28
             if clip%8==1:
                 node^=1
     finally:
         writer.release()
+        excerpt.release()
     check=cv2.VideoCapture(str(dest))
     assert check.get(5)==40 and sum(1 for _ in iter(lambda:check.read()[0],False))==total
     check.release()

@@ -7,7 +7,7 @@ import cv2
 import numpy as np
 from scipy.interpolate import LinearNDInterpolator
 
-from build_priestess_base import COLLAR_OVERLAP, KNEE_ROWS, OUT, ROWS, UPPER_SIZES
+from build_priestess_base import KNEE_ROWS, OUT, ROWS
 
 S=2
 
@@ -212,80 +212,47 @@ def paint(slot,p,art,front=False):
     return (slice(lo[1],hi[1]),slice(lo[0],hi[0])),layer
 
 
-def front_art():
-    sheet=cv2.imread(str(OUT/"parts.png"),cv2.IMREAD_UNCHANGED)
-    pieces=[]
-    for crop in (sheet[525:1024,:520],sheet[:525,510:1000]):
-        x,y,w,h=cv2.boundingRect((crop[:,:,3]>90).astype(np.uint8))
-        piece=crop[y:y+h,x:x+w].copy()
-        piece[:,:,:3]=np.rint(piece[:,:,:3]*(piece[:,:,3:]/255))
-        pieces.append(piece)
-    return pieces+[front_locks(pieces[1],0)]
+def story_portrait(bg):
+    # Chapter 15-17, expression 7. Frame the eyes and chin from the original art.
+    rgba=cv2.imread(str(OUT.parent/"deck/art/face-7.png"),cv2.IMREAD_UNCHANGED)
+    crop=rgba[72:173,253:354].astype(np.float32)
+    alpha=crop[:,:,3:]/255
+    portrait=cv2.resize(crop[:,:,:3]*alpha,(240*S,240*S),interpolation=cv2.INTER_CUBIC)
+    opacity=cv2.resize(alpha,(240*S,240*S),interpolation=cv2.INTER_LINEAR)[:,:,None]
+    y,x=np.mgrid[:240*S,:240*S]/S
+    light=.25+.72*np.exp(-((x-121)/118)**2-((y-75)/65)**2)
+    return np.clip((portrait+bg*(1-opacity))*light[:,:,None],0,255).astype(np.uint8)
 
 
-def close_up_camera(eye,zoom):
-    progress=min(1,(zoom-1)/2)
-    shift=S*((1-zoom)*eye+progress*(np.array([120,110])-eye))
-    return np.array([[zoom,0,shift[0]],[0,zoom,shift[1]]]),shift
-
-
-def close_up(scene,bg,p,tick,pieces):
-    # Both ends are the held patrol image. The cut to direct eye contact happens
-    # during the quick push, before the camera settles at reading distance.
-    edge=min(tick,43-tick)
-    if edge==0:
+def glitch_close_up(scene,bg,portrait,tick):
+    if tick in (0,43):
         return scene
-    zoom=[1,1.12,1.45,1.93,2.48,2.91,3.13][min(edge,6)]
-    if edge>6:
-        zoom=3.01+.12*np.exp(-(edge-6)/3.5)
-    centers=[]
-    for slot in p["slots"][-2:]:
-        vx,vy=np.array(slot["verts"]).reshape(-1,2).mean(0)
-        centers.append(np.array([p["x"]+p["heading"]*vx,216+ground(p)-vy]))
-    eye=centers[1]+[0,8]
-    camera,shift=close_up_camera(eye,zoom)
-    frontal=edge>=4
-    image=cv2.warpAffine(bg if frontal else scene,camera,(240*S,240*S),borderMode=cv2.BORDER_REPLICATE)
-    if frontal:
-        layers=[]
-        # Face-on artwork has a centered jaw; seat the collar directly beneath it.
-        centers[0]=centers[1]+[0,.270*UPPER_SIZES[1][1]-COLLAR_OVERLAP+.474*UPPER_SIZES[0][1]]
-        for piece,center,(w,h) in zip(pieces,[*centers,centers[1]],[*UPPER_SIZES,UPPER_SIZES[1]]):
-            left,top=(center-np.array([w,h])/2)*S*zoom+shift
-            matrix=np.array([[w*S*zoom/piece.shape[1],0,left],[0,h*S*zoom/piece.shape[0],top]])
-            layer=cv2.warpAffine(piece,matrix,(240*S,240*S))
-            layers.append(layer)
-        def over(layer):
-            image[:]=np.minimum(255,layer[:,:,:3]+image*(1-layer[:,:,3:]/255)).astype(np.uint8)
-        over(layers[1])
-        over(layers[0])
-        over(layers[2])
-    return image
-
-
-def board_close_up(scene,bg,p,tick,pieces,actor_layers):
-    edge=min(tick,43-tick)
-    if edge==0:
-        return scene
-    peak=close_up(scene,bg,p,21,pieces) if edge>=4 else None
-    if edge>=9:
-        return peak
-    # Move just the character in the lead-in. The deck stays on the LCD.
-    actor=np.zeros((*bg.shape[:2],4),np.uint8)
-    for crop,layer in actor_layers:
-        actor[crop]=np.minimum(255,layer+actor[crop]*(1-layer[:,:,3:]/255)).astype(np.uint8)
-    vx,vy=np.array(p["slots"][-1]["verts"]).reshape(-1,2).mean(0)
-    eye=np.array([p["x"]+p["heading"]*vx,216+ground(p)-vy+8])
-    camera,_=close_up_camera(eye,(1,1.07,1.24,1.47)[min(edge,3)])
-    moving=cv2.warpAffine(actor,camera,(240*S,240*S))
-    image=np.minimum(255,moving[:,:,:3]+bg*(1-moving[:,:,3:]/255)).astype(np.uint8)
-    if peak is not None:
-        # A terminal scan replaces 40 LCD rows per tick. Keep completed rows
-        # bit-identical so the delta encoder sends each part of the face once.
-        line=(edge-3)*40*S
-        image[:line]=peak[:line]
-        image[line:line+S]=cv2.addWeighted(image[line:line+S],.5,
-            np.full_like(image[line:line+S],(172,195,154)),.5,0)
+    if tick<9 or tick>=40:
+        return bg
+    # Interlace four fields to keep each LCD update within its 25 ms slot.
+    rows=(np.arange(240)//2)%4
+    if tick>=37:
+        return np.where((rows<tick-36).repeat(S)[:,None,None],bg,portrait)
+    if tick>=27:
+        return portrait
+    if tick>=21:
+        image=np.full_like(bg,15)
+        # Both eyes arrive together in the first field after the signal drops.
+        for phase,band in enumerate((1,2,0)):
+            if tick>=24+phase:
+                y=band*60*S
+                image[y:y+60*S]=portrait[y:y+60*S]
+        return image
+    image=bg.copy()
+    for field in range(4):
+        mask=(rows==field).repeat(S)
+        if tick>=17+field:
+            image[mask]=15
+        elif tick>=9+field:
+            generation=(min(tick,16)-9-field)//4
+            rng=np.random.default_rng(1735+field+4*generation)
+            grain=rng.choice(np.uint8([24,52,82,115,154,200]),(60,240))
+            image[mask]=grain.repeat(S,0).repeat(S,1)[:,:,None]
     return image
 
 
@@ -296,7 +263,7 @@ def render(path,nap_preview=False,*,rgb_output=None):
     equipment_case(bg)
     y,x=np.mgrid[:240*S,:240*S].astype(np.float32)/S
     art=load_art()
-    pieces=front_art()
+    portrait=story_portrait(bg) if any("eggTick" in p for p in poses) else None
     events=[]
     turns=[]
     writer=None if rgb_output is not None else cv2.VideoWriter(str(OUT/"preview.webm"),cv2.VideoWriter_fourcc(*"VP90"),40,(240,240))
@@ -315,14 +282,11 @@ def render(path,nap_preview=False,*,rgb_output=None):
     slip=0.
     slips_y=0.
     for n,p in enumerate(poses):
-        actor_layers=[] if rgb_output is not None and "eggTick" in p else None
         shadow=np.exp(-((x-p["x"])/27)**2-((y-216)/2.8)**2)*.33
         canvas=(bg*(1-shadow[:,:,None])).astype(np.uint8)
         for i in (0,1,3):  # legs, then the hair behind the neck
             slot=p["slots"][i]
             crop,layer=paint(slot,p,art)
-            if actor_layers is not None:
-                actor_layers.append((crop,layer))
             canvas[crop]=np.minimum(255,layer[:,:,:3]+canvas[crop]*(1-layer[:,:,3:]/255)).astype(np.uint8)
             if i==p["stance"]:
                 mask=layer[:,:,3]>128
@@ -337,8 +301,6 @@ def render(path,nap_preview=False,*,rgb_output=None):
             previous=None
         for i in (2,3):  # collar, then the face and front locks
             crop,layer=paint(p["slots"][i],p,art,front=i==3)
-            if actor_layers is not None:
-                actor_layers.append((crop,layer))
             canvas[crop]=np.minimum(255,layer[:,:,:3]+canvas[crop]*(1-layer[:,:,3:]/255)).astype(np.uint8)
         if "terminal" in p:
             terminal(canvas,p)
@@ -350,10 +312,7 @@ def render(path,nap_preview=False,*,rgb_output=None):
             tick=p["eggTick"]
             if tick==0:
                 events.append(n)
-            if actor_layers is None:
-                canvas=close_up(canvas,bg,p,tick,pieces)
-            else:
-                canvas=board_close_up(canvas,bg,p,tick,pieces,actor_layers)
+            canvas=glitch_close_up(canvas,bg,portrait,tick)
         frame=cv2.resize(canvas,(240,240),interpolation=cv2.INTER_AREA)
         if p.get("eggTick")==0 and not np.array_equal(frame,last):
             raise ValueError("Surprise did not start on the held pose")
