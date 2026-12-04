@@ -98,28 +98,64 @@ def front_locks(im,side):
 
 
 def sleepy_eyes(head,closure):
-    # Roll the existing lashes down over the iris. Work within each eye's
-    # silhouette so the fringe crossing the inner corner stays in front.
+    # Each column describes the open lash, half-lidded lash and resting lash.
+    # The near eye has its outer corner on the left; the far one on the right.
     out=head.copy()
-    for xs,upper,lower,skin in [
-        ([69,75,84,94,102,109,112],[103,101,98,98,99,103,106],[104,114,121,123,122,114,106],(98,131)),
-        ([134,138,143,148,152,155],[106,101,99,98,97,99],[106,116,122,121,115,99],(143,128))
+    for xs, upper, lash_base, bottom, half, shut, half_width, shut_width, inset in [
+        ([70,74,79,86,93,100,105,110,115],
+         [104,103,101,98,98,99,101,104,108],
+         [106,110,108,105,105,105,106,108,109],
+         [106,116,123,127,128,127,124,117,109],
+         [110,111,110,109,109,110,110,110,109],
+         [115,115,115,116,117,117,116,114,112],
+         [0,4.4,4.7,4.3,3.7,2.8,2,1,0],
+         [0,2.8,3.8,3.4,2.6,1.8,1.2,.6,0], (3,4)),
+        ([134,137,140,144,148,151,154],
+         [106,103,100,98,97,96,99],
+         [108,106,105,104,103,104,103],
+         [108,116,124,127,126,120,104],
+         [108,108,107,106,105,105,104],
+         [112,113,113,113,112,111,110],
+         [0,1,2,2.7,3.2,3.2,0],
+         [0,.7,1.3,2,2.7,2.3,0], (1,1.5)),
     ]:
-        for x in range(xs[0],xs[-1]+1):
-            top=np.interp(x,xs,upper)
-            bottom=np.interp(x,xs,lower)
-            if bottom-top<1: continue
-            u=(x-xs[0])/(xs[-1]-xs[0])
-            closed_line=np.interp(u,[0,1],[upper[0],upper[-1]])+4.5*np.sin(np.pi*u)
-            lid=top+(closed_line-top)*closure
-            lower_lid=bottom+(closed_line-bottom)*closure
-            y=np.arange(int(np.ceil(top-1)),int(bottom)+1)
-            original=top+(y-lid)*(bottom-top)/max(.7,lower_lid-lid)
-            stripe=head[np.clip(np.rint(original).astype(int),0,head.shape[0]-1),x].copy()
-            stripe[(y<lid)|(y>=lower_lid)]=head[skin[1],skin[0]]
-            ink=np.clip(1-np.abs(y-lid)/(1+np.sin(np.pi*u)),0,1)*closure
-            stripe[:,:3]=stripe[:,:3]*(1-ink[:,None])+np.array([61,49,50])*ink[:,None]
-            out[y,x]=stripe
+        x=np.arange(xs[0],xs[-1]+1)
+        def curve(values):
+            return np.interp(x,xs,values)
+        top,base,floor=map(curve,(upper,lash_base,bottom))
+        y=np.arange(int(min(upper))-1,int(max(bottom))+2)[:,None]
+        region=np.s_[y[0,0]:y[-1,0]+1,x[0]:x[-1]+1,:3]
+        original=head[region].astype(float)
+        # Reuse cheek colour from both sides of the face with a little lid shadow.
+        skin=head[132,np.clip(x,85,147),:3].astype(float)
+        top_edge=np.clip(y-top+1,0,1)
+        eye_mask=top_edge*np.clip(floor-y+1,0,1)
+        key=min(2*closure,1)
+        rest=max(2*closure-1,0)
+        middle=(top+base)/2
+        center=middle+(curve(half)-middle)*key+(curve(shut)-curve(half))*rest
+        thickness=(base-top)*(1-key)+curve(half_width)*(key-rest)+curve(shut_width)*rest
+        # Pull both corners inward as the opening relaxes.
+        x_lash=np.linspace(x[0]+closure*inset[0],x[-1]-closure*inset[1],len(x))
+        center=np.interp(x,x_lash,center)
+        thickness=np.interp(x,x_lash,thickness,left=0,right=0)
+        low=floor+(center-floor)*closure**2
+        cover=np.maximum(np.clip(center-y+.5,0,1),np.clip(y-low+.5,0,1))
+        # Remove the open lash in full as its bottom edge travels downwards.
+        # On closure cover the last iris pixels even at the tapered corners.
+        cover=np.maximum(cover, np.clip(base-y+.5,0,1)*key)
+        cover=(cover*eye_mask)[:,:,None]
+        shade=np.exp(-((y-center+2.8)/3.4)**2)[:,:,None]
+        colour=original*(1-cover)+(skin[None,:,:]-shade*[5,7,6])*cover
+        ink=np.clip(thickness/2+.5-np.abs(y-center),0,1)
+        ink=np.minimum(ink,thickness)
+        ink*=np.clip(x-x_lash[0]+.5,0,1)*np.clip(x_lash[-1]-x+.5,0,1)
+        # Keep the ink below the fringe, which crosses the inside of the near eye.
+        ink=(ink*top_edge)[:,:,None]
+        lid_colour=colour*(1-ink)+np.array([52,41,43])*ink
+        # The first few samples inherit the original painted lash texture.
+        travel=np.clip(closure/.18,0,1)
+        out[region]=np.rint(original+(lid_colour-original)*travel).clip(0,255)
     return out
 
 

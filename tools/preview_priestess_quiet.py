@@ -17,7 +17,7 @@ def smooth(t):
     return t*t*(3-2*t)
 
 
-def slow_walk(poses, speed=0.65):
+def slow_walk(poses, speed=0.65, heading=1):
     # Resample world travel and vertices on the same clock to preserve foot plants.
     moving = poses[:-1]
     for time in np.linspace(0, len(moving)-1, round((len(moving)-1)/speed)+1):
@@ -26,10 +26,23 @@ def slow_walk(poses, speed=0.65):
         w = time-i
         def mix(left, right):
             return (np.asarray(left)*(1-w)+np.asarray(right)*w).tolist()
-        yield {**a, 'heading': 1, 'x': mix(a['x'], b['x']),
+        yield {**a, 'heading': heading, 'x': mix(a['x'], b['x']),
                'feet': mix(a['feet'], b['feet']),
                'slots': [{**s, 'verts': mix(s['verts'], t['verts'])}
                          for s, t in zip(a['slots'], b['slots'])]}
+
+
+def quiet_glance(rest, x):
+    for i in range(152):
+        # Breathing at 40 Hz. Only the head view is exposed on twos.
+        p = dict(rest[i % len(rest)], x=x, heading=1)
+        t = i/40
+        head_t = (i//2)*2/40
+        gaze = smooth((t-.48)/.15)*(1-smooth((t-1.55)/.23))
+        face = .41*smooth((head_t-.65)/.36)*(1-smooth((head_t-1.66)/.48))
+        if face or gaze:
+            p['look'] = {'face': face, 'gaze': gaze}
+        yield p
 
 
 def installed_frames(clip_ids):
@@ -56,16 +69,7 @@ def preview(runtime):
         walk = list(slow_walk(read(1)))
         rest = read(8)[1:-1]
         poses = [walk[0]]*20 + walk
-        for i in range(152):
-            # Breathing at 40 Hz. Only the head view is exposed on twos.
-            p = dict(rest[i % len(rest)], heading=1)
-            t = i/40
-            head_t = (i//2)*2/40
-            gaze = smooth((t-.48)/.15)*(1-smooth((t-1.55)/.23))
-            face = .41*smooth((head_t-.65)/.36)*(1-smooth((head_t-1.66)/.48))
-            if face or gaze:
-                p['look'] = {'face': face, 'gaze': gaze}
-            poses.append(p)
+        poses.extend(quiet_glance(rest,122))
         # Carry on in the same direction. No instant flip on arriving at the case.
         poses.extend(dict(p, x=p['x']+39) for p in walk)
         poses.extend([poses[-1]]*24)

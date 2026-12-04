@@ -20,13 +20,15 @@
 
 ## 模型文件
 
+当前板上版把慢走、停步看镜头和箱边打盹放进同一套随机动作。她从左侧走到箱边约需 2 秒，回程经过箱子后在甲板尽头收住脚步、原地换向，走回左端再换向。完整回程共 220 个播放帧。[外闪解码的 5.5 秒回程](settled-turn-40fps.webm)。两处停靠点都可以看向镜头，眼睛先动，头稍稍跟上。打盹时会在半闭处停一下，睡醒时先睁开一条缝，再抬头。[三档眼形对照](eyelid-study.png) · [打盹和醒来 40 FPS 原速片段](nap-wake-40fps.webm)
+
 [外闪包](patrol.bin)搭配[普瑞赛斯专用播放器](../../../firmware/images/priestess-patrol-128mhz.hex)使用。板上每轮打乱对视、读终端、点头、坐下晃腿和坐着打盹五种互动，每种出现一次。两轮交界会避开刚播过的互动。中间穿插一至两段走动或待机，需要箱子时她会先走到箱边。[解码预览](board-preview.webm)沿一条覆盖全部动作的路线播放。
 
 板上第一次彩蛋在启动后随机等待 120–240 秒，之后从每次彩蛋结束重新计时。到期时会让当前动作播完，如果人还在箱边，会先走回左侧再触发。要重新编译专用固件，在仓库根目录运行 `python tools/prepare_priestess_project.py`，用 Keil 打开生成的 `firmware/Priestess.uvprojx` 构建。
 
 [电视雪花突脸原速片段](glitch-preview.webm)直接从外闪包解码，包含触发前后的桌宠动作。[新旧彩蛋并排对比](egg-comparison.webm)从彩蛋触发时同步播放。左侧的小人直接消失，右侧的小人先闪过一次竖纹。
 
-[打包校验](patrol.json)记录了全部 1490 帧的重建结果。按 32 MHz SPI 估算，彩蛋最重一帧写 LCD 需要 7.94 ms。该估算只计写窗命令和像素传输。[实板记录](device-test.json)中，120.27 秒平均 39.85 FPS，331 秒观察期间最慢帧 12.42 ms，零超时。复现需在预览依赖之外安装 `lz4==4.4.5`，然后运行 `python tools/bake_priestess_patrol.py path/to/spine-canvas.js`。
+[打包校验](patrol.json)记录了全部 1765 帧的重建结果。按 32 MHz SPI 估算，彩蛋最重一帧写 LCD 需要 7.95 ms。该估算只计写窗命令和像素传输。[实板记录](device-test.json)中，此次素材包在 120.289 秒内完成 4795 帧，平均 39.86 FPS，最慢帧 10.99 ms，零超时、零错误。采样包含 7 次完整回程，也覆盖停步对视和打盹，彩蛋未在此窗口内出现。复现需在预览依赖之外安装 `lz4==4.4.5`，然后运行 `python tools/bake_priestess_patrol.py path/to/spine-canvas.js`。
 
 - `rig.json`、`rig.atlas`、`rig.png` 是一套 Spine 3.8 JSON 模型，包含基建风格的基础动作及已经采样的过渡。渲染时，下颌贴在高领上沿，后发在衣领后面，脸和前发盖住领边。终端投影、闭眼和正脸特写也在预览渲染器中完成。
 - `priestess-layers.psd` 是供 Live2D Cubism 后续建模的分层原画，含头部、披肩上身的正侧两种视图及两条腿。当前播放采用 Spine。

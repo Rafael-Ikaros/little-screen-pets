@@ -1,19 +1,19 @@
 {
   "core_hz": 128000000,
   "nor_jedec": "C84018",
-  "resource_crc32": "E81707FB",
-  "package_bytes": 6487215,
+  "resource_crc32": "DD4A3F6A",
+  "package_bytes": 7581331,
   "firmware_hex_sha256": "837341bfff9803c7ddbf3197c63ec8415b5a016f01853a772fa26d0fe245a099",
-  "wall_seconds": 120.265,
-  "completed_frames": 4792,
-  "wall_fps": 39.8452,
+  "wall_seconds": 120.289,
+  "completed_frames": 4795,
+  "wall_fps": 39.8623,
   "fps_window_min_median_max": [
     40.0,
     40.0,
     40.04
   ],
   "misses_in_window": 0,
-  "peak_frame_us_since_boot": 11002,
+  "peak_frame_us_since_boot": 10987,
   "egg_frames_in_window": 0,
   "egg_peak_us_since_boot": 0,
   "errors": 0,
@@ -23,10 +23,8 @@
     2,
     3,
     4,
-    5,
     8,
     9,
-    10,
     11,
     12
   ],
@@ -38,23 +36,15 @@
     4,
     8,
     9,
-    10,
     11,
     12
   ],
-  "observed_egg_starts": [
-    {
-      "sequence_count": 56,
-      "start_frame": 6048
-    },
-    {
-      "sequence_count": 132,
-      "start_frame": 13917
-    }
-  ],
-  "observation_seconds": 331.04,
+  "observed_egg_starts": [],
+  "observation_seconds": 120.33,
   "misses_full_observation": 0,
-  "egg_peak_us_full_observation": 12415,
-  "peak_us_full_observation": 12415,
-  "egg_onset_interval_seconds_sampled": 197.476
+  "egg_peak_us_full_observation": 0,
+  "peak_us_full_observation": 10987,
+  "complete_return_trips_in_window": 7,
+  "return_clip_playback_frames": 220,
+  "visual_check": "User confirmed both turnarounds match the approved preview and playback is smooth."
 }

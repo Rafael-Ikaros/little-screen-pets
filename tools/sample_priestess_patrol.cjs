@@ -144,7 +144,10 @@ function activity(name) {
             const drowse=smooth(t/1.25)*smooth((4.35-t)/.72);
             const breath=1.2*Math.sin(2*Math.PI*t/2.5)*drowse;
             tiltHead(p,-16*drowse+breath);
-            details.eyes=smooth((t-.18)/.87)*smooth((4.04-t)/.28);
+            // Linger half awake, then settle. The first waking slit precedes the head lift.
+            const closing=.52*smooth((t-.12)/.48)+.48*smooth((t-.80)/.23);
+            const waking=.27*smooth((t-3.42)/.20)+.73*smooth((t-3.71)/.39);
+            details.eyes=closing*(1-waking);
         }
         emit(p,name,null,details);
     }
@@ -152,7 +155,7 @@ function activity(name) {
 
 // Board clips meet at two exact standing poses. The firmware picks an edge
 // at runtime; the egg occupies its timed-event slot, never a baked-in timer.
-if(process.argv[5]==='--board') {
+if(['--board','--quiet-board'].includes(process.argv[5])) {
     fs.mkdirSync(destination,{recursive:true});
     due=Infinity;
     const anchors=[83,122]; // second anchor is the equipment case
@@ -174,6 +177,16 @@ if(process.argv[5]==='--board') {
         } else activity(name);
         emit(home,'Relax');
         fs.writeFileSync(path.join(destination,(8*node+id)+'.json'),JSON.stringify(frames));
+    }
+    if(process.argv[5]==='--quiet-board') {
+        frames.length=0; x=161; heading=-1;
+        emit(home,'Relax');
+        walk(78);
+        const scale=78/(161-x);
+        for(const f of frames) f.x=161+(f.x-161)*scale;
+        x=83;
+        emit(home,'Relax');
+        fs.writeFileSync(path.join(destination,'return.json'),JSON.stringify(frames));
     }
     return;
 }
