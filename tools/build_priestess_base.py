@@ -87,6 +87,25 @@ def textures():
 
 
 ROWS=np.array([0,.335,.615,1.0])
+BEND_ROWS=np.linspace(ROWS[1]-.20,ROWS[1]+.20,9)
+KNEE_ROWS=np.r_[ROWS[0],BEND_ROWS,ROWS[2:]]
+
+
+def seated_strip(vertices):
+    hip,knee,cuff,sole=np.asarray(vertices).reshape(4,2,2)
+    # Round both edges of the stocking independently. Each curve meets the
+    # straight thigh and shin tangentially at the ends of the bend.
+    top=hip+BEND_ROWS[0]/ROWS[1]*(knee-hip)
+    bottom=knee+(BEND_ROWS[-1]-ROWS[1])/(ROWS[2]-ROWS[1])*(cuff-knee)
+    t=np.linspace(0,1,len(BEND_ROWS))[:,None,None]
+    arc=(1-t)**2*top+2*t*(1-t)*knee+t**2*bottom
+    return np.concatenate(([hip],arc,[cuff,sole])).ravel()
+
+
+def strip_attachment(rows,points,path):
+    triangles=[j for r in range(len(rows)-1) for j in (2*r,2*r+1,2*r+2,2*r+1,2*r+3,2*r+2)]
+    return {"type":"mesh","path":path,"uvs":[v for y in rows for v in (0,y,1,y)],
+            "triangles":triangles,"vertices":rounded(points),"hull":len(rows)*2}
 
 
 def vertices(pose,i,shoe_angle=0,yaw=1):
@@ -170,15 +189,15 @@ def build(motion):
     neutral,body=pose(ref,ref)
     fit_jaw(body,1)
     rest=[vertices(leg,i) for i,leg in enumerate(neutral)]
+    seated_rest=[seated_strip(v) for v in rest]
     bones=[{"name":"root"}]
     slots=[]
     skin={}
     for i,name in enumerate(("far","near")):
         bones.append({"name":name,"parent":"root"})
         slots.append({"name":name,"bone":name,"attachment":name})
-        tri=[j for r in range(len(ROWS)-1) for j in (2*r,2*r+1,2*r+2,2*r+1,2*r+3,2*r+2)]
-        skin[name]={name:{"type":"mesh","uvs":[v for y in ROWS for v in (0,y,1,y)],
-            "triangles":tri,"vertices":rounded(rest[i]),"hull":len(ROWS)*2}}
+        skin[name]={name:strip_attachment(ROWS,rest[i],name),
+                    name+"Sit":strip_attachment(KNEE_ROWS,seated_rest[i],name)}
         skin[name][name+"Back"]={**skin[name][name],"path":name,
             "uvs":[v for y in ROWS for v in (1,y,0,y)]}
     for name,(w,h),(x,y,_) in zip(("coat","head"),UPPER_SIZES,body):
@@ -193,7 +212,9 @@ def build(motion):
         sec=.70 if action=="Turn" else motion[action]["seconds"]
         count=round(sec*SIZE)
         bone_tracks={b["name"]:{} for b in bones[1:]}
-        deforms={name:{name:[]} for name in ("far","near")}
+        sitting=action in ("SeatSequence","NapSequence")
+        suffix="Sit" if sitting else ""
+        deforms={name:{name+suffix:[]} for name in ("far","near")}
         slot_tracks={name:{"attachment":[]} for name in ("coat","head")}
         for n in range(count+1):
             u=n/count;t=round(u*sec,6)
@@ -206,7 +227,7 @@ def build(motion):
                 legs,upper=pose(frame,ref)
                 if transition:
                     ground=min(leg[-1][1] for leg in neutral)+(frame["origin"]-216)*.79
-                    if action in ("SeatSequence","NapSequence"):
+                    if sitting:
                         hip_travel=ref["F_Hip"][1]-motion["Sit"]["frames"][0]["F_Hip"][1]
                         hip_drop=ref["F_Hip"][1]-frame["F_Hip"][1]
                         fold=np.clip(hip_drop/hip_travel,0,1)
@@ -245,7 +266,8 @@ def build(motion):
                 v=vertices(legs[i],i,angle,yaw)
                 if action=="Turn":
                     slot_tracks[name]={"attachment":[{"time":0,"name":name},{"time":.375,"name":name+"Back"}]}
-                deforms[name][name].append({"time":t,"vertices":rounded(v.ravel()-rest[i])})
+                delta=seated_strip(v)-seated_rest[i] if sitting else v-rest[i]
+                deforms[name][name+suffix].append({"time":t,"vertices":rounded(delta)})
                 c=np.array(legs[i][-1])-neutral[i][-1]
                 bone_tracks[name+"Contact"].setdefault("translate",[]).append({"time":t,"x":round(c[0],4),"y":round(c[1],4)})
             fit_jaw(upper,yaw)
@@ -266,6 +288,8 @@ def build(motion):
             for name in ("far","near"):
                 deforms[name][name+"Back"]=deforms[name][name]
             anim["slots"]=slot_tracks
+        if sitting:
+            anim["slots"]={name:{"attachment":[{"time":0,"name":name+suffix}]} for name in deforms}
         animations[action]=anim
     model={"skeleton":{"spine":"3.8.99","width":90,"height":181},"bones":bones,"slots":slots,
            "skins":[{"name":"default","attachments":skin}],"animations":animations}

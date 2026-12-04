@@ -6,7 +6,7 @@ import re
 import cv2
 import numpy as np
 
-from build_priestess_base import COLLAR_OVERLAP, OUT, ROWS, UPPER_SIZES
+from build_priestess_base import COLLAR_OVERLAP, KNEE_ROWS, OUT, ROWS, UPPER_SIZES
 
 S=2
 
@@ -124,7 +124,7 @@ def sleepy_eyes(head,closure):
 def paint(slot,p,art,front=False):
     name=slot["name"]
     lid=round(16*p.get("eyes",0))
-    key=f"lid{lid}" if lid and name=="head8" else name.removesuffix("Back")
+    key=f"lid{lid}" if lid and name=="head8" else name.removesuffix("Back").removesuffix("Sit")
     src=art[key+("Front" if front else "")]
     v=np.float32(slot["verts"]).reshape(-1,2)
     v[:,0]=(p["x"]+p["heading"]*v[:,0])*S
@@ -144,7 +144,8 @@ def paint(slot,p,art,front=False):
         # be nearly horizontal, so inverse lookup by screen Y loses its volume.
         uv=np.empty_like(v)
         uv[::2,0],uv[1::2,0]=(sw-1,0) if name.endswith("Back") else (0,sw-1)
-        uv[::2,1]=uv[1::2,1]=ROWS*(sh-1)
+        rows=KNEE_ROWS if name.endswith("Sit") else ROWS
+        uv[::2,1]=uv[1::2,1]=rows*(sh-1)
         layer=np.zeros((h,w,4),np.uint8)
         for j in range(0,len(v)-2,2):
             for indices in ((j,j+1,j+2),(j+1,j+3,j+2)):
