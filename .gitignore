@@ -3,6 +3,7 @@ firmware/list/
 *.log
 *.uvguix.*
 *.uvoptx
+firmware/Priestess.uvprojx
 __pycache__/
 .tools/
 nor-backup.bin*

@@ -874,6 +874,61 @@ static uint32_t graph_seed(void)
     return seed != 0U ? seed : UINT32_C(0xE14AF411);
 }
 
+#ifdef PRIESTESS_PATROL
+static unsigned priestess_egg_delay(uint32_t *random)
+{
+    return 120U * TIMED_FPS + random_word(random) % (120U * TIMED_FPS + 1U);
+}
+
+static EyjaDeltaStatus play_graph(FrameClock *clock, uint32_t *random)
+{
+    /* Look (either node), terminal, nod, sit and nap. */
+    uint8_t bag[] = {2, 3, 4, 11, 12};
+    unsigned remaining = 0, previous = 0;
+    unsigned roam = 1, node = 0, cooldown = priestess_egg_delay(random);
+    for (;;) {
+        unsigned base = node * EYJA_DELTA_CLASS_COUNT, action;
+        if (cooldown == 0U) {
+            action = node ? base + GRAPH_WALK : GRAPH_FIRST_SPELL;
+        } else if (roam) {
+            action = base + (random_word(random) % 3U ? GRAPH_WALK : 0U);
+            roam--;
+        } else {
+            if (!remaining) {
+                remaining = sizeof(bag);
+                for (unsigned i = remaining - 1; i > 0; i--) {
+                    unsigned j = random_word(random) % (i + 1);
+                    uint8_t swap = bag[i]; bag[i] = bag[j]; bag[j] = swap;
+                }
+                if (bag[remaining-1] == previous) {
+                    bag[remaining-1] = bag[0];
+                    bag[0] = (uint8_t)previous;
+                }
+            }
+            unsigned choice = bag[remaining-1];
+            action = choice == 2U ? base + 2U : choice;
+            if (action / EYJA_DELTA_CLASS_COUNT != node) {
+                action = base + GRAPH_WALK;
+            } else {
+                remaining--;
+                previous = choice;
+                roam = 1U + random_word(random) % 2U;
+            }
+        }
+        unsigned count = eyja_delta_stats.sequence_count;
+        eyja_delta_stats.sequence[count % EYJA_DELTA_SEQUENCE_LENGTH] = action;
+        eyja_delta_stats.sequence_count = count + 1U;
+        EyjaDeltaStatus result = play_clip(action, clock);
+        if (result != EYJA_DELTA_OK)
+            return result;
+        if (action % EYJA_DELTA_CLASS_COUNT == GRAPH_WALK)
+            node ^= 1U;
+        unsigned played = clips[action].frames - 1U;
+        cooldown = action == GRAPH_FIRST_SPELL ? priestess_egg_delay(random) :
+                   (played < cooldown ? cooldown - played : 0U);
+    }
+}
+#else
 static unsigned roam_class(const Clip *node_clips, uint32_t *random)
 {
     /* Transfer an absent optional action's weight to idle. */
@@ -947,6 +1002,8 @@ static EyjaDeltaStatus play_graph(FrameClock *clock, uint32_t *random)
         }
     }
 }
+
+#endif
 
 static const uint8_t intro[] = {6, 7, 8, 9, 10, 11, 1, 2, 4, 3, 5, 12, 13, 14, 15, 16, 17};
 

@@ -1,0 +1,60 @@
+{
+  "core_hz": 128000000,
+  "nor_jedec": "C84018",
+  "resource_crc32": "E81707FB",
+  "package_bytes": 6487215,
+  "firmware_hex_sha256": "837341bfff9803c7ddbf3197c63ec8415b5a016f01853a772fa26d0fe245a099",
+  "wall_seconds": 120.265,
+  "completed_frames": 4792,
+  "wall_fps": 39.8452,
+  "fps_window_min_median_max": [
+    40.0,
+    40.0,
+    40.04
+  ],
+  "misses_in_window": 0,
+  "peak_frame_us_since_boot": 11002,
+  "egg_frames_in_window": 0,
+  "egg_peak_us_since_boot": 0,
+  "errors": 0,
+  "observed_clips": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    8,
+    9,
+    10,
+    11,
+    12
+  ],
+  "observed_clips_in_120s": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    8,
+    9,
+    10,
+    11,
+    12
+  ],
+  "observed_egg_starts": [
+    {
+      "sequence_count": 56,
+      "start_frame": 6048
+    },
+    {
+      "sequence_count": 132,
+      "start_frame": 13917
+    }
+  ],
+  "observation_seconds": 331.04,
+  "misses_full_observation": 0,
+  "egg_peak_us_full_observation": 12415,
+  "peak_us_full_observation": 12415,
+  "egg_onset_interval_seconds_sampled": 197.476
+}
