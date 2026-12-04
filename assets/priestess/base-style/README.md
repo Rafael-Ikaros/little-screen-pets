@@ -20,7 +20,9 @@
 
 [外闪包](patrol.bin)配合仓库的 v3 漫步播放器使用。左侧站位支持查看终端、点头、看向镜头和突脸彩蛋，箱边可以晃腿或打盹。[解码预览](board-preview.webm)沿一条覆盖全部动作的路线播放；板端会在每次动作结束时随机选下一段。彩蛋沿用播放器的限时事件调度，和电脑预览的触发时刻不同。
 
-[打包校验](patrol.json)记录了全部动作的逐帧重建和 LCD 线速估算。32 MHz SPI 下，全屏彩蛋最重的一帧仅传输就需 29.53 ms，超过目标帧间隔 25 ms；实屏帧率待测。复现需在预览依赖之外安装 `lz4==4.4.5`，然后运行 `python tools/bake_priestess_patrol.py path/to/spine-canvas.js`。
+[板端彩蛋原速对比](egg-comparison.webm)展示了两版素材包里的突脸动作。新版先在固定甲板上推进人物，再以六帧终端扫描切入原尺寸正脸。特写保持时无需重复传输像素，退场沿原路径恢复站姿。
+
+[打包校验](patrol.json)记录了全部动作的逐帧重建和 LCD 线速估算。32 MHz SPI 下，彩蛋单帧 LCD 传输峰值从 29.53 ms 降至 11.85 ms。估算只计 LCD 写窗命令和像素数据；实屏帧率待测。复现需在预览依赖之外安装 `lz4==4.4.5`，然后运行 `python tools/bake_priestess_patrol.py path/to/spine-canvas.js`。
 
 - `rig.json`、`rig.atlas`、`rig.png` 是一套 Spine 3.8 JSON 模型，包含基建风格的基础动作及已经采样的过渡。渲染时，下颌贴在高领上沿，后发在衣领后面，脸和前发盖住领边。终端投影、闭眼和正脸特写也在预览渲染器中完成。
 - `priestess-layers.psd` 是供 Live2D Cubism 后续建模的分层原画，含头部、披肩上身的正侧两种视图及两条腿。当前播放采用 Spine。

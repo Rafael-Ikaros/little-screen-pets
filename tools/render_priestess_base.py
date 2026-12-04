@@ -223,6 +223,12 @@ def front_art():
     return pieces+[front_locks(pieces[1],0)]
 
 
+def close_up_camera(eye,zoom):
+    progress=min(1,(zoom-1)/2)
+    shift=S*((1-zoom)*eye+progress*(np.array([120,110])-eye))
+    return np.array([[zoom,0,shift[0]],[0,zoom,shift[1]]]),shift
+
+
 def close_up(scene,bg,p,tick,pieces):
     # Both ends are the held patrol image. The cut to direct eye contact happens
     # during the quick push, before the camera settles at reading distance.
@@ -237,9 +243,7 @@ def close_up(scene,bg,p,tick,pieces):
         vx,vy=np.array(slot["verts"]).reshape(-1,2).mean(0)
         centers.append(np.array([p["x"]+p["heading"]*vx,216+ground(p)-vy]))
     eye=centers[1]+[0,8]
-    progress=min(1,(zoom-1)/2)
-    shift=S*((1-zoom)*eye+progress*(np.array([120,110])-eye))
-    camera=np.array([[zoom,0,shift[0]],[0,zoom,shift[1]]])
+    camera,shift=close_up_camera(eye,zoom)
     frontal=edge>=4
     image=cv2.warpAffine(bg if frontal else scene,camera,(240*S,240*S),borderMode=cv2.BORDER_REPLICATE)
     if frontal:
@@ -256,6 +260,32 @@ def close_up(scene,bg,p,tick,pieces):
         over(layers[1])
         over(layers[0])
         over(layers[2])
+    return image
+
+
+def board_close_up(scene,bg,p,tick,pieces,actor_layers):
+    edge=min(tick,43-tick)
+    if edge==0:
+        return scene
+    peak=close_up(scene,bg,p,21,pieces) if edge>=4 else None
+    if edge>=9:
+        return peak
+    # Move just the character in the lead-in. The deck stays on the LCD.
+    actor=np.zeros((*bg.shape[:2],4),np.uint8)
+    for crop,layer in actor_layers:
+        actor[crop]=np.minimum(255,layer+actor[crop]*(1-layer[:,:,3:]/255)).astype(np.uint8)
+    vx,vy=np.array(p["slots"][-1]["verts"]).reshape(-1,2).mean(0)
+    eye=np.array([p["x"]+p["heading"]*vx,216+ground(p)-vy+8])
+    camera,_=close_up_camera(eye,(1,1.07,1.24,1.47)[min(edge,3)])
+    moving=cv2.warpAffine(actor,camera,(240*S,240*S))
+    image=np.minimum(255,moving[:,:,:3]+bg*(1-moving[:,:,3:]/255)).astype(np.uint8)
+    if peak is not None:
+        # A terminal scan replaces 40 LCD rows per tick. Keep completed rows
+        # bit-identical so the delta encoder sends each part of the face once.
+        line=(edge-3)*40*S
+        image[:line]=peak[:line]
+        image[line:line+S]=cv2.addWeighted(image[line:line+S],.5,
+            np.full_like(image[line:line+S],(172,195,154)),.5,0)
     return image
 
 
@@ -285,11 +315,14 @@ def render(path,nap_preview=False,*,rgb_output=None):
     slip=0.
     slips_y=0.
     for n,p in enumerate(poses):
+        actor_layers=[] if rgb_output is not None and "eggTick" in p else None
         shadow=np.exp(-((x-p["x"])/27)**2-((y-216)/2.8)**2)*.33
         canvas=(bg*(1-shadow[:,:,None])).astype(np.uint8)
         for i in (0,1,3):  # legs, then the hair behind the neck
             slot=p["slots"][i]
             crop,layer=paint(slot,p,art)
+            if actor_layers is not None:
+                actor_layers.append((crop,layer))
             canvas[crop]=np.minimum(255,layer[:,:,:3]+canvas[crop]*(1-layer[:,:,3:]/255)).astype(np.uint8)
             if i==p["stance"]:
                 mask=layer[:,:,3]>128
@@ -304,6 +337,8 @@ def render(path,nap_preview=False,*,rgb_output=None):
             previous=None
         for i in (2,3):  # collar, then the face and front locks
             crop,layer=paint(p["slots"][i],p,art,front=i==3)
+            if actor_layers is not None:
+                actor_layers.append((crop,layer))
             canvas[crop]=np.minimum(255,layer[:,:,:3]+canvas[crop]*(1-layer[:,:,3:]/255)).astype(np.uint8)
         if "terminal" in p:
             terminal(canvas,p)
@@ -315,7 +350,10 @@ def render(path,nap_preview=False,*,rgb_output=None):
             tick=p["eggTick"]
             if tick==0:
                 events.append(n)
-            canvas=close_up(canvas,bg,p,tick,pieces)
+            if actor_layers is None:
+                canvas=close_up(canvas,bg,p,tick,pieces)
+            else:
+                canvas=board_close_up(canvas,bg,p,tick,pieces,actor_layers)
         frame=cv2.resize(canvas,(240,240),interpolation=cv2.INTER_AREA)
         if p.get("eggTick")==0 and not np.array_equal(frame,last):
             raise ValueError("Surprise did not start on the held pose")
