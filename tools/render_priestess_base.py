@@ -205,11 +205,68 @@ def looking_head(views,face,gaze):
     return cv2.remap(src,x+3*shift,y+2.5*shift,cv2.INTER_LINEAR)
 
 
+def stocking_surface(joined, slot, p, art, top, left):
+    # Ink the outside of the assembled stocking. Both segments represent the
+    # same cloth; a closed outline around either end makes a false kneecap.
+    h,w = joined.shape[:2]
+    ys,xs = np.indices((h,w))
+    shin = slot["layers"][1]
+    v = np.asarray(shin["verts"]).reshape(4,2).copy()
+    v[:,0] = (p["x"]+p["heading"]*v[:,0])*S-left
+    v[:,1] = (216+ground(p)-v[:,1])*S-top
+    axis = v[0]-v[1]
+    t = ((xs-v[1,0])*axis[0]+(ys-v[1,1])*axis[1])/(axis@axis)
+    blend = np.clip((art["stocking_cuff_top"]-t)/.06,0,1)
+    coverage = joined[:,:,3]/255.
+    distance = cv2.distanceTransform(np.uint8(coverage>.4),cv2.DIST_L2,5)
+    interior = np.clip((distance-.30*S)/(1.1*S),0,1)[:,:,None]
+    texture = art[shin.get("texture",shin["name"])]
+    tone = texture[texture.shape[0]//2,texture.shape[1]//2,:3].astype(float)
+    ink = np.array([42,34,39])
+    # A broad one-sided cel shadow follows the whole silhouette through the
+    # knee. Shade the rear plane of the fabric, leaving a wide readable face.
+    mask = coverage > .4
+    start = np.argmax(mask,axis=1)[:,None]
+    end = w-1-np.argmax(mask[:,::-1],axis=1)[:,None]
+    across = (xs-start)/np.maximum(1,end-start)
+    if p["heading"] < 0:
+        across = 1-across
+    shade = np.clip((across-.66)/.09,0,1)[:,:,None]
+    cloth = (ink + interior*(tone-ink+3-12*shade))*coverage[:,:,None]
+    joined[:,:,:3] = np.rint(joined[:,:,:3]+blend[:,:,None]*(cloth-joined[:,:,:3])).astype(np.uint8)
+
+
 def paint(slot,p,art,front=False):
+    if "layers" in slot:
+        parts=[paint(part,p,art) for part in slot["layers"]]
+        top,left=(min(crop[axis].start for crop,_ in parts) for axis in (0,1))
+        bottom,right=(max(crop[axis].stop for crop,_ in parts) for axis in (0,1))
+        joined=np.zeros((bottom-top,right-left,4),np.uint8)
+        continuous = slot.get("stocking_joint") and art.get("continuous_stockings")
+        # For the repainted set the thigh lies in front of the rounded shin.
+        order = (1,0,2) if continuous else range(len(parts))
+        for index in order:
+            (ys,xs),part = parts[index]
+            dest=joined[ys.start-top:ys.stop-top,xs.start-left:xs.stop-left]
+            composite=np.minimum(255,part+dest*(1-part[:,:,3:]/255))
+            if index==1 and slot.get("stocking_joint") and not continuous:
+                # At the knee both pieces are the same fabric. Keep the outline
+                # on the outside, letting the interior of each cutout cover the
+                # other cutout's inked end cap where their paint overlaps.
+                thigh=cv2.distanceTransform(np.uint8(dest[:,:,3]>160),cv2.DIST_L2,5)
+                shin=cv2.distanceTransform(np.uint8(part[:,:,3]>160),cv2.DIST_L2,5)
+                common=(thigh>0)&(shin>0)
+                weight=np.clip((shin-thigh)/(2*S)+.5,0.,1.)[:,:,None]
+                blended=dest[:,:,:3]*(1-weight)+part[:,:,:3]*weight
+                composite[:,:,:3][common]=blended[common]
+            dest[:]=composite
+            if continuous and index == 0:
+                stocking_surface(joined,slot,p,art,top,left)
+        return (slice(top,bottom),slice(left,right)),joined
     name=slot["name"]
     lid=round(16*p.get("eyes",0))
     key=f"lid{lid}" if lid and name=="head8" else name.removesuffix("Back").removesuffix("Sit")
-    src=art[key+("Front" if front else "")]
+    src=art[slot.get("texture",key)+("Front" if front else "")]
     if name=="head8" and "look" in p:
         src=looking_head(art["lookViews"],**p["look"])
         if front:
@@ -232,7 +289,7 @@ def paint(slot,p,art,front=False):
         # be nearly horizontal, so inverse lookup by screen Y loses its volume.
         uv=np.empty_like(v)
         uv[::2,0],uv[1::2,0]=(sw-1,0) if name.endswith("Back") else (0,sw-1)
-        rows=KNEE_ROWS if name.endswith("Sit") else ROWS
+        rows=np.asarray(slot["uv_rows"]) if "uv_rows" in slot else KNEE_ROWS if name.endswith("Sit") else ROWS
         uv[::2,1]=uv[1::2,1]=rows*(sh-1)
         layer=np.zeros((h,w,4),np.uint8)
         for j in range(0,len(v)-2,2):
@@ -303,13 +360,14 @@ def glitch_close_up(scene,bg,portrait,tick):
     return image
 
 
-def render(path,nap_preview=False,*,rgb_output=None):
+def render(path,nap_preview=False,*,rgb_output=None,art=None):
     poses=json.loads(path.read_text())
     bg=cv2.imread(str(OUT.parent/"deck/art/deck.jpg"))
     bg=cv2.GaussianBlur(cv2.resize(bg,(240*S,240*S)),(5,5),1.1)
     equipment_case(bg)
     y,x=np.mgrid[:240*S,:240*S].astype(np.float32)/S
-    art=load_art()
+    if art is None:
+        art=load_art()
     portrait=story_portrait() if any("eggTick" in p for p in poses) else None
     events=[]
     turns=[]

@@ -2,7 +2,6 @@
 import argparse
 import json
 from pathlib import Path
-import subprocess
 from tempfile import TemporaryDirectory
 
 import cv2
@@ -10,28 +9,7 @@ import numpy as np
 
 import build_patrol_pack
 from render_priestess_base import OUT, render
-from preview_priestess_quiet import quiet_glance, slow_walk
-
-
-def apply_quiet_motion(staging):
-    def read(name):
-        return json.loads((staging/f"{name}.json").read_text())
-
-    def write(i, poses):
-        (staging/f"{i}.json").write_text(json.dumps(poses))
-
-    left, case = read(0)[0], dict(read(8)[0], heading=1)
-    rest = read(8)[1:-1]
-    for i in (8,11,12):
-        write(i,[dict(p,heading=1) for p in read(i)])
-    for i,anchor in ((2,left),(10,case)):
-        write(i,[anchor,*quiet_glance(rest,anchor["x"]),anchor])
-    outward = list(slow_walk(read(1)))
-    write(1,[*outward,case])
-    # Finish the stride before changing facing at each end of the deck.
-    back = list(slow_walk(read("return"),heading=-1))
-    write(9,[case,*(dict(p,x=p["x"]+39) for p in outward),
-             *([dict(case,x=161)]*16),dict(case,x=161,heading=-1),*back,left])
+from priestess_full_patrol import build_clips
 
 
 def board_preview(package):
@@ -81,13 +59,13 @@ def board_preview(package):
 def bake(runtime):
     with TemporaryDirectory() as temp:
         staging=Path(temp)
-        sampler=Path(__file__).with_name("sample_priestess_patrol.cjs")
-        subprocess.run(["node", sampler, runtime, staging, "1735", "--quiet-board"],check=True)
-        apply_quiet_motion(staging)
-        ids=sorted(int(p.stem) for p in staging.glob("*.json") if p.stem.isdecimal())
+        art,clips=build_clips(staging,runtime)
+        ids=sorted(clips)
         for i in ids:
+            path=staging/f"{i}.json"
+            path.write_text(json.dumps(clips[i],separators=(",",":")))
             with (staging/f"{i}.rgb").open("wb") as raw:
-                render(staging/f"{i}.json",rgb_output=raw)
+                render(path,rgb_output=raw,art=art)
         build_patrol_pack.build(staging,OUT/"patrol.bin",release=True,clip_ids=ids)
     board_preview(OUT/"patrol.bin")
 

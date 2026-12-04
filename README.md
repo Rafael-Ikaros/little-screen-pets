@@ -15,7 +15,7 @@
 | 角色 | 实测结果 |
 | --- | --- |
 | 纯烬艾雅法拉 | 连续 150 秒完成 5,999 帧，平均 39.99 FPS。慢走、两端换向及三种施法均零超时，最慢帧 16.675 ms。[完整记录](assets/eyja/patrol/device-test.json) |
-| 普瑞赛斯 | 连续 120.27 秒完成 4,792 帧，平均 39.85 FPS，覆盖五种日常互动。延长观察至 331 秒，两次彩蛋相隔约 197 秒，零超时、零播放错误。[完整记录](assets/priestess/base-style/device-test.json) |
+| 普瑞赛斯 | 连续 120.047 秒完成 4,785 帧，平均 39.86 FPS。覆盖两端各 5 次掉头、5 次坐下起身，零超时、零播放错误。最慢一帧读数和绘制耗时 11.086 ms。[完整记录](assets/priestess/base-style/device-test.json) |
 | 伊卡洛斯 | 约 65 秒覆盖全部 18 个动作，帧率中位数 40.00 FPS。最慢帧 25.193 ms，4 次超过 25 ms，零播放错误。[完整记录](assets/ikaros/quiet-wings/device-test.json) |
 
 ## 烧录
