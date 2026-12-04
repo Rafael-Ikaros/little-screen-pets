@@ -65,6 +65,9 @@ def textures():
         regions[f"coat{i}"]=im
     for name,rect in [("far",(1080,520,1510,1023)),("near",(600,520,960,1023))]:
         regions[name]=cut(rect,(54,132))
+    # A slight depth shadow keeps the two identical stockings readable in passing.
+    r,g,b,a=regions["far"].split()
+    regions["far"]=Image.merge("RGBA",tuple(ch.point(lambda v:round(v*.88)) for ch in (r,g,b))+(a,))
     atlas=Image.new("RGBA",(1024,1024))
     lines=["rig.png","size: 1024,1024","format: RGBA8888","filter: Linear,Linear","repeat: none"]
     placements={}
@@ -83,16 +86,39 @@ def textures():
     return regions
 
 
-ROWS=np.array([0,.20,.40,.57,.70,.80,.89,1.0])
-def vertices(pose,i):
-    hip,knee,ankle,sole=pose
-    knots=[0,.40,.70,1]
-    cx=np.interp(ROWS,knots,[hip[0],knee[0],ankle[0],sole[0]])
-    cy=np.interp(ROWS,knots,[hip[1],knee[1],ankle[1],sole[1]])
-    # The authored shoe projects beyond the ankle at the toe.
-    origin=np.interp(ROWS,knots,[.52,.49,.33,.33])
-    width=20 if i==0 else 21
-    return np.stack((cx-width*origin,cy,cx+width*(1-origin),cy),axis=1).ravel()
+ROWS=np.array([0,.335,.615,1.0])
+
+
+def vertices(pose,i,shoe_angle=0,yaw=1):
+    hip,knee,_,sole=np.asarray(pose)
+    width=(20+i)*(.81+.19*abs(yaw))
+    # The ankle strap starts at 61.5% of this particular drawing. Preserve
+    # everything below it as a single rigid boot, including the sole and toe.
+    angle=math.radians(shoe_angle)
+    right=np.array([math.cos(angle),math.sin(angle)])
+    down=np.array([right[1],-right[0]])
+    height=width*132/54
+    def shoe_row(v):
+        return sole+height*(v-1)*down
+    cuff=shoe_row(.615)-.16*yaw*width*right
+    def across(a,b):
+        direction=b-a
+        return np.array([-direction[1],direction[0]])/np.linalg.norm(direction)
+    thigh=across(hip,knee)
+    shin=across(knee,cuff)
+    knee_normal=thigh+shin
+    knee_normal/=np.linalg.norm(knee_normal)
+    centers=[hip,knee,cuff]
+    normals=[thigh,knee_normal,right]
+    # Follow the painted center of the stocking; its ankle is left of its knee.
+    pivots=[.52,.50,.34]
+    edges=[]
+    for center,normal,pivot in zip(centers,normals,pivots):
+        pivot=.5+yaw*(pivot-.5)
+        normal=normal/np.linalg.norm(normal)
+        edges.extend([center-width*pivot*normal,center+width*(1-pivot)*normal])
+    edges.extend([sole-.5*width*right,sole+.5*width*right])
+    return np.asarray(edges).ravel()
 
 
 def pose(frame,rest):
@@ -104,6 +130,11 @@ def pose(frame,rest):
             x,y=xy(f"F_{side}_{b}")
             return ((x+16)*.39,10+(y-33.5)*.42)
         hip,knee,ankle=map(point,("Thigh","Leg","Foot"))
+        # Eyja's ankle targets sit further back in her shoes. Register this
+        # drawing's ankle straps beneath the hips in standing and walking poses.
+        # Sitting uses the ankle trajectories of the furniture animation.
+        upright=1-smooth((rest["F_Hip"][1]-frame["F_Hip"][1])/120)
+        ankle=(ankle[0]+(4 if side=="L" else 8)*upright,ankle[1])
         sole=(ankle[0],ankle[1]-10)
         legs.append([hip,knee,ankle,sole])
     head=(np.array(frame["F_Face"])-rest["F_Face"])
@@ -166,6 +197,7 @@ def build(motion):
         slot_tracks={name:{"attachment":[]} for name in ("coat","head")}
         for n in range(count+1):
             u=n/count;t=round(u*sec,6)
+            seated=0
             if action!="Turn":
                 frames=motion[action]["frames"]
                 transition="origin" in frames[0]
@@ -181,6 +213,7 @@ def build(motion):
                         # Transfer support from floor to lid along Eyja's furniture-origin
                         # curve. Applying it directly to a shorter rig made the hips bob.
                         seat_progress=(216-frame["origin"])/48
+                        seated=seat_progress
                         ground=min(leg[-1][1] for leg in neutral)-.42*hip_drop+(.42*hip_travel-48*.79)*seat_progress
                         release=smooth((fold-.32)/.61)
                         for leg,standing in zip(legs,neutral):
@@ -203,14 +236,14 @@ def build(motion):
                         f=(.34,.7,1,1)[j]
                         leg[j]=(x*(1-2*((1-f)*smooth(u)+f*phase)),y+3.8*f*math.sin(np.pi*phase))
             for i,name in enumerate(("far","near")):
-                # Mirror the rendered mesh about each row's joint during the turn.
-                v=vertices(legs[i],i).reshape(-1,4)
+                angle=0
+                if action!="Turn":
+                    foot="F_"+("L","R")[i]+"_Foot"
+                    clearance=legs[i][-1][1]-min(leg[-1][1] for leg in legs)
+                    swing=max(seated,float(smooth((clearance-.6)/4)))
+                    angle=np.clip(frame[foot][2]-ref[foot][2],-30,25)*swing
+                v=vertices(legs[i],i,angle,yaw)
                 if action=="Turn":
-                    pivot=np.interp(ROWS,[0,.40,.70,1],[.52,.49,.33,.33])
-                    left=v[:,0].copy(); width=v[:,2]-left
-                    visible=width*(.81+.19*abs(yaw))
-                    v[:,0]=left+width*pivot-visible*(.5+(pivot-.5)*yaw)
-                    v[:,2]=v[:,0]+visible
                     slot_tracks[name]={"attachment":[{"time":0,"name":name},{"time":.375,"name":name+"Back"}]}
                 deforms[name][name].append({"time":t,"vertices":rounded(v.ravel()-rest[i])})
                 c=np.array(legs[i][-1])-neutral[i][-1]

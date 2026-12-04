@@ -140,16 +140,22 @@ def paint(slot,p,art,front=False):
         m=cv2.getAffineTransform(np.float32([(0,0),(sw,0),(0,sh)]),v[[1,2,0]])
         layer=cv2.warpAffine(src,m,(w,h))
     else:
-        left,right=v[::2],v[1::2]
-        y=np.arange(h)
-        x0=np.interp(y,left[:,1],left[:,0])[:,None]
-        x1=np.interp(y,right[:,1],right[:,0])[:,None]
-        u=(np.arange(w)-x0)/(x1-x0)
-        if name.endswith("Back"):
-            u=1-u
-        tex_y=np.interp(y,left[:,1],ROWS*(sh-1),left=-5,right=sh+5)
-        layer=cv2.remap(src,((sw-1)*u).astype(np.float32),
-                        np.broadcast_to(tex_y[:,None],(h,w)).astype(np.float32),cv2.INTER_LINEAR)
+        # Use the same two triangles per mesh row as Spine. A bent thigh can
+        # be nearly horizontal, so inverse lookup by screen Y loses its volume.
+        uv=np.empty_like(v)
+        uv[::2,0],uv[1::2,0]=(sw-1,0) if name.endswith("Back") else (0,sw-1)
+        uv[::2,1]=uv[1::2,1]=ROWS*(sh-1)
+        layer=np.zeros((h,w,4),np.uint8)
+        for j in range(0,len(v)-2,2):
+            for indices in ((j,j+1,j+2),(j+1,j+3,j+2)):
+                corners=v[list(indices)]
+                x0,y0,tw,th=cv2.boundingRect(corners)
+                local=corners-[x0,y0]
+                matrix=cv2.getAffineTransform(uv[list(indices)],local.astype(np.float32))
+                tile=cv2.warpAffine(src,matrix,(tw,th))
+                mask=np.zeros((th,tw),np.uint8)
+                cv2.fillConvexPoly(mask,np.rint(local*16).astype(np.int32),255,shift=4)
+                cv2.copyTo(tile,mask,layer[y0:y0+th,x0:x0+tw])
     return (slice(lo[1],hi[1]),slice(lo[0],hi[0])),layer
 
 
