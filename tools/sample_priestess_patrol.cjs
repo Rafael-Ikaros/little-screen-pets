@@ -9,6 +9,7 @@ const atlas=new s.TextureAtlas(fs.readFileSync(path.join(dir,'rig.atlas'),'utf8'
 const data=new s.SkeletonJson(new s.AtlasAttachmentLoader(atlas)).readSkeletonData(JSON.parse(fs.readFileSync(path.join(dir,'rig.json'))));
 const actor=new s.Skeleton(data);
 const fps=40, frames=[];
+const eggFrames=92;
 let seed=initialSeed===undefined ? require('node:crypto').randomBytes(4).readUInt32LE() : Number(initialSeed)>>>0;
 let x=85, heading=1;
 const rand=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
@@ -46,7 +47,7 @@ function mix(a,b,w) {
 function emit(p,action,stance=null,details={}) {
     if(frames.length>=due) {
         const held=frames[frames.length-1];
-        for(let tick=0;tick<44;tick++) frames.push({...held,eggTick:tick});
+        for(let tick=0;tick<eggFrames;tick++) frames.push({...held,eggTick:tick});
         due=frames.length+waitFrames(35,90);
     }
     frames.push({x,heading,action,stance,feet:p.feet,slots:p.slots,...details});
@@ -169,7 +170,7 @@ if(process.argv[5]==='--board') {
             x=target;heading=-heading;
             frames.at(-1).x=x;
         } else if(name==='Egg') {
-            for(let eggTick=0;eggTick<44;eggTick++) emit(home,'Relax',null,{eggTick});
+            for(let eggTick=0;eggTick<eggFrames;eggTick++) emit(home,'Relax',null,{eggTick});
         } else activity(name);
         emit(home,'Relax');
         fs.writeFileSync(path.join(destination,(8*node+id)+'.json'),JSON.stringify(frames));

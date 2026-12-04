@@ -1,17 +1,17 @@
 {
   "fps": 40.0,
-  "frames": 2574,
-  "seconds": 64.35,
+  "frames": 2622,
+  "seconds": 65.55,
   "planted_sole_x_max_px": 0.5,
   "planted_sole_y_max_px": 0.5,
   "turn_frames": [
     368,
     814,
     1022,
-    1343,
-    1447,
-    1721,
-    2239
+    1391,
+    1495,
+    1769,
+    2287
   ],
   "close_up_start_frames": [
     1127

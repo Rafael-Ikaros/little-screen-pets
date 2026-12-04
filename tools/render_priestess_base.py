@@ -212,47 +212,49 @@ def paint(slot,p,art,front=False):
     return (slice(lo[1],hi[1]),slice(lo[0],hi[0])),layer
 
 
-def story_portrait(bg):
-    # Chapter 15-17, expression 7. Frame the eyes and chin from the original art.
-    rgba=cv2.imread(str(OUT.parent/"deck/art/face-7.png"),cv2.IMREAD_UNCHANGED)
-    crop=rgba[72:173,253:354].astype(np.float32)
-    alpha=crop[:,:,3:]/255
-    portrait=cv2.resize(crop[:,:,:3]*alpha,(240*S,240*S),interpolation=cv2.INTER_CUBIC)
-    opacity=cv2.resize(alpha,(240*S,240*S),interpolation=cv2.INTER_LINEAR)[:,:,None]
-    y,x=np.mgrid[:240*S,:240*S]/S
-    light=.25+.72*np.exp(-((x-121)/118)**2-((y-75)/65)**2)
-    return np.clip((portrait+bg*(1-opacity))*light[:,:,None],0,255).astype(np.uint8)
+def story_portrait():
+    crop=cv2.imread(str(OUT/"closeup-bv1j5hozdenk.png"))
+    return cv2.resize(crop,(240*S,240*S),interpolation=cv2.INTER_CUBIC)
 
 
 def glitch_close_up(scene,bg,portrait,tick):
-    if tick in (0,43):
+    if tick in (0,91):
         return scene
-    if tick<9 or tick>=40:
+    if tick<=30 or tick>=88:
         return bg
     # Interlace four fields to keep each LCD update within its 25 ms slot.
     rows=(np.arange(240)//2)%4
-    if tick>=37:
-        return np.where((rows<tick-36).repeat(S)[:,None,None],bg,portrait)
-    if tick>=27:
+    if tick>=85:
+        return np.where((rows<tick-84).repeat(S)[:,None,None],bg,portrait)
+    if tick>=72:
         return portrait
-    if tick>=21:
-        image=np.full_like(bg,15)
-        # Both eyes arrive together in the first field after the signal drops.
-        for phase,band in enumerate((1,2,0)):
-            if tick>=24+phase:
-                y=band*60*S
-                image[y:y+60*S]=portrait[y:y+60*S]
+    black=10
+    if tick>=62:
+        y,x=np.mgrid[:240*S,:240*S]/S
+        eyes=np.maximum(np.exp(-((x-96)/19)**2-((y-81)/10)**2),
+                        np.exp(-((x-160)/18)**2-((y-80)/10)**2))
+        exposure=min((tick-61)/5,1)*eyes[:,:,None]
+        image=np.clip(black+(portrait.astype(np.float32)-black)*exposure,0,255).astype(np.uint8)
+        activated=(rows<tick-68).repeat(S)
+        image[activated]=portrait[activated]
         return image
     image=bg.copy()
     for field in range(4):
         mask=(rows==field).repeat(S)
-        if tick>=17+field:
-            image[mask]=15
-        elif tick>=9+field:
-            generation=(min(tick,16)-9-field)//4
-            rng=np.random.default_rng(1735+field+4*generation)
-            grain=rng.choice(np.uint8([24,52,82,115,154,200]),(60,240))
-            image[mask]=grain.repeat(S,0).repeat(S,1)[:,:,None]
+        if tick>=31+field:
+            last=tick-(tick-31-field)%4
+            gain=np.clip((58-last)/19,0,1)
+            rng=np.random.default_rng(1735+last)
+            # Narrow violet CRT columns break sideways along tracking bands.
+            x=np.arange(240)
+            scan_y=np.flatnonzero(rows==field)
+            slip=(scan_y+last*7)%79<7
+            column=(x[None,:]+last//4+slip[:,None]*2)%4
+            levels=np.array([62,95,157,85])[column]
+            levels=levels+rng.normal(0,14,levels.shape)+slip[:,None]*24
+            signal=levels[:,:,None]*np.array([1.16,.87,1.01])
+            signal=np.clip(black+(signal-black)*gain,0,255).astype(np.uint8)
+            image[mask]=signal.repeat(S,0).repeat(S,1)
     return image
 
 
@@ -263,7 +265,7 @@ def render(path,nap_preview=False,*,rgb_output=None):
     equipment_case(bg)
     y,x=np.mgrid[:240*S,:240*S].astype(np.float32)/S
     art=load_art()
-    portrait=story_portrait(bg) if any("eggTick" in p for p in poses) else None
+    portrait=story_portrait() if any("eggTick" in p for p in poses) else None
     events=[]
     turns=[]
     writer=None if rgb_output is not None else cv2.VideoWriter(str(OUT/"preview.webm"),cv2.VideoWriter_fourcc(*"VP90"),40,(240,240))
@@ -318,7 +320,7 @@ def render(path,nap_preview=False,*,rgb_output=None):
             raise ValueError("Surprise did not start on the held pose")
         if p.get("eggTick")==0:
             held=frame
-        if p.get("eggTick")==43 and not np.array_equal(frame,held):
+        if p.get("eggTick")==91 and not np.array_equal(frame,held):
             raise ValueError("Surprise did not return to the held pose")
         last=frame
         if rgb_output is not None:
