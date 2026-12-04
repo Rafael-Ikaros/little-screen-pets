@@ -97,7 +97,8 @@ function walk(goal) {
 // Rotate about the base of the neck so a nod stays connected to the collar.
 function tiltHead(p,degrees) {
     const v=p.slots[3].verts;
-    const cx=(v[0]+v[6])/2, cy=(v[1]+v[7])/2+19;
+    const cx=v[2]+.553*(v[4]-v[2])+.752*(v[0]-v[2]);
+    const cy=v[3]+.553*(v[5]-v[3])+.752*(v[1]-v[3]);
     const angle=degrees*Math.PI/180, c=Math.cos(angle), s=Math.sin(angle);
     for(let j=0;j<v.length;j+=2) {
         const dx=v[j]-cx, dy=v[j+1]-cy;

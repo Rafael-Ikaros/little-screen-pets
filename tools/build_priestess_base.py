@@ -108,7 +108,25 @@ def pose(frame,rest):
         legs.append([hip,knee,ankle,sole])
     head=(np.array(frame["F_Face"])-rest["F_Face"])
     hip=(np.array(frame["F_Hip"])-rest["F_Hip"])
-    return legs, [[hip[0]*.39,73+hip[1]*.42,hip[2]*.58],[head[0]*.39,134+head[1]*.42,head[2]*.85]]
+    return legs, [[hip[0]*.39,75+hip[1]*.42,hip[2]*.58],[head[0]*.39,134+head[1]*.42,head[2]*.85]]
+
+
+UPPER_SIZES=((71,72),(85,94))
+
+
+def fit_jaw(upper,yaw):
+    # Match the actual painted jaw and collar rim, independently of hair length.
+    # Retain a little of the source head translation for breathing and weight shifts.
+    coat,head=upper
+    def anchor(part,dx,dy):
+        a=math.radians(part[2])
+        return np.array([part[0]+dx*math.cos(a)-dy*math.sin(a),
+                         part[1]+dx*math.sin(a)+dy*math.cos(a)])
+    collar=anchor(coat,0,(.5-.026)*UPPER_SIZES[0][1])
+    jaw=anchor(head,.053*yaw*UPPER_SIZES[1][0],(-.270+.018*abs(yaw))*UPPER_SIZES[1][1])
+    correction=.80*(collar+np.array([yaw,1.25])-jaw)
+    head[0]+=correction[0]
+    head[1]+=correction[1]
 
 
 def rounded(values):
@@ -119,6 +137,7 @@ def build(motion):
     textures()
     ref=motion["Relax"]["frames"][0]
     neutral,body=pose(ref,ref)
+    fit_jaw(body,1)
     rest=[vertices(leg,i) for i,leg in enumerate(neutral)]
     bones=[{"name":"root"}]
     slots=[]
@@ -131,8 +150,8 @@ def build(motion):
             "triangles":tri,"vertices":rounded(rest[i]),"hull":len(ROWS)*2}}
         skin[name][name+"Back"]={**skin[name][name],"path":name,
             "uvs":[v for y in ROWS for v in (1,y,0,y)]}
-    for name,(w,h),(_,y,_) in zip(("coat","head"),((71,68),(85,94)),body):
-        bones.append({"name":name,"parent":"root","y":y})
+    for name,(w,h),(x,y,_) in zip(("coat","head"),UPPER_SIZES,body):
+        bones.append({"name":name,"parent":"root","x":x,"y":y})
         slots.append({"name":name,"bone":name,"attachment":name+"8"})
         skin[name]={name+str(j):{"width":w,"height":h} for j in range(9)}
     for i,name in enumerate(("farContact","nearContact")):
@@ -196,10 +215,11 @@ def build(motion):
                 deforms[name][name].append({"time":t,"vertices":rounded(v.ravel()-rest[i])})
                 c=np.array(legs[i][-1])-neutral[i][-1]
                 bone_tracks[name+"Contact"].setdefault("translate",[]).append({"time":t,"x":round(c[0],4),"y":round(c[1],4)})
+            fit_jaw(upper,yaw)
             for i,name in enumerate(("coat","head")):
                 bx,by,angle=upper[i]
                 b=bone_tracks[name]
-                b.setdefault("translate",[]).append({"time":t,"x":round(bx,4),"y":round(by-body[i][1],4)})
+                b.setdefault("translate",[]).append({"time":t,"x":round(bx-body[i][0],4),"y":round(by-body[i][1],4)})
                 b.setdefault("rotate",[]).append({"time":t,"angle":round(angle,4)})
                 if action=="Turn":
                     # Switch handedness at the symmetric frontal drawing.

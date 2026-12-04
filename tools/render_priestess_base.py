@@ -6,7 +6,7 @@ import re
 import cv2
 import numpy as np
 
-from build_priestess_base import OUT, ROWS
+from build_priestess_base import OUT, ROWS, UPPER_SIZES
 
 S=2
 
@@ -209,7 +209,9 @@ def close_up(scene,bg,p,tick,pieces):
     if frontal:
         quads=[]
         layers=[]
-        for piece,center,(w,h) in zip(pieces,[*centers,centers[1]],[(71,68),(85,94),(85,94)]):
+        # Face-on artwork has a centered jaw; seat the collar directly beneath it.
+        centers[0]=centers[1]+[0,.270*UPPER_SIZES[1][1]+1.25+.474*UPPER_SIZES[0][1]]
+        for piece,center,(w,h) in zip(pieces,[*centers,centers[1]],[*UPPER_SIZES,UPPER_SIZES[1]]):
             left,top=(center-np.array([w,h])/2)*S*zoom+shift
             right=left+w*S*zoom; bottom=top+h*S*zoom
             quads.append(np.array([(left,bottom),(left,top),(right,top),(right,bottom)]))
