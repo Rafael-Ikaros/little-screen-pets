@@ -2,7 +2,7 @@
   "fps": 40.0,
   "frames": 2574,
   "seconds": 64.35,
-  "planted_sole_x_max_px": 0.5,
+  "planted_sole_x_max_px": 0.75,
   "planted_sole_y_max_px": 0.5,
   "turn_frames": [
     368,

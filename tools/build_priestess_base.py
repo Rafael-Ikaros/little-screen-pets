@@ -116,10 +116,19 @@ def vertices(pose,i,shoe_angle=0,yaw=1):
     angle=math.radians(shoe_angle)
     right=np.array([math.cos(angle),math.sin(angle)])
     down=np.array([right[1],-right[0]])
+    boot_axis=right
+    if i==0:
+        # The far foot stands further into the deck. Project the foot and knee
+        # into that plane while keeping the gait's physical contact keys intact.
+        depth_offset=np.array([5*yaw,4.5])
+        knee=knee+.4*depth_offset
+        sole=sole+depth_offset
+        # Show the far boot in three-quarter view, with its toe nearer the viewer.
+        boot_axis=.84*right+.12*yaw*down
     height=width*132/54
     def shoe_row(v):
         return sole+height*(v-1)*down
-    cuff=shoe_row(.615)-.16*yaw*width*right
+    cuff=shoe_row(.615)-.16*yaw*width*boot_axis
     def across(a,b):
         direction=b-a
         return np.array([-direction[1],direction[0]])/np.linalg.norm(direction)
@@ -128,15 +137,14 @@ def vertices(pose,i,shoe_angle=0,yaw=1):
     knee_normal=thigh+shin
     knee_normal/=np.linalg.norm(knee_normal)
     centers=[hip,knee,cuff]
-    normals=[thigh,knee_normal,right]
+    normals=[thigh,knee_normal,boot_axis]
     # Follow the painted center of the stocking; its ankle is left of its knee.
     pivots=[.52,.50,.34]
     edges=[]
     for center,normal,pivot in zip(centers,normals,pivots):
         pivot=.5+yaw*(pivot-.5)
-        normal=normal/np.linalg.norm(normal)
         edges.extend([center-width*pivot*normal,center+width*(1-pivot)*normal])
-    edges.extend([sole-.5*width*right,sole+.5*width*right])
+    edges.extend([sole-.5*width*boot_axis,sole+.5*width*boot_axis])
     return np.asarray(edges).ravel()
 
 
