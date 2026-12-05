@@ -14,7 +14,7 @@ from PIL import Image
 _TOOLS = Path(__file__).resolve().parents[2] / "GD32E230-LaoWang" / "tools"
 sys.path.insert(0, str(_TOOLS))
 try:
-    from ikaros_patrol_actor import Actor, FLOOR, SIZE, SOURCE, STANCE, STEP_PX
+    from ikaros_patrol_actor import Actor, SOURCE, STANCE, STEP_PX
     from preview_ikaros_patrol import FPS, TICKS, background, ease, scene
 finally:
     sys.path.pop(0)
@@ -26,8 +26,10 @@ _CROPS = {
     "near_leg": ((680, 394, 925, 856), 3.0),
     "wing": ((1220, 156, 1760, 840), 2.5),
 }
-_ANCHOR_X = (88., 152.)
+_ANCHOR_X = (89., 137.)
 _NEUTRAL_BREATH = .5
+_TURN_BEFORE = 16
+_TURN_AFTER = 8
 _OPTION_LIMITS = {
     "walk_speed": (.6, 1.4),
     "stride": (.75, 1.15),
@@ -151,39 +153,12 @@ def _walk(actor, stride, speed):
             yield x, (index + t) * .5, strength, tuple((fx - x, None) for fx in foot)
 
 
-def _turn(actor, heading):
-    # Each boot pivots in its own time window while the other bears the weight.
-    # Near the pivot, narrow the silhouette and bring the gaze toward the turn
-    # axis. Swap the facing at the narrowest pose with a single visible drawing.
-    _, start = actor.render(heading=heading)
-    _, end = actor.render(heading=-heading)
-    center = (SIZE - 1) / 2
-    windows = ((.04, .47), (.50, .98))
-    head_weight = np.clip((164. - actor.y) / 59., 0., 1.)
-    count = round(.65 * FPS)
-    for tick in range(1, count):
-        t = tick / count
-        pivot = math.sin(math.pi * ease(t)) ** 2
-        width = 1. - .25 * pivot
-        soles = []
-        for (x0, _), (x1, _), (begin, finish) in zip(start, end, windows):
-            travel = ease((t - begin) / (finish - begin))
-            x = x0 + (x1 - x0) * travel
-            lift = 3.4 * math.sin(math.pi * travel) ** 2
-            soles.append((x, FLOOR - lift))
-
-        face = heading if t <= .5 else -heading
-        targets = tuple((center + face * (x - center) / width, y) for x, y in soles)
-        sprite, _ = actor.posed(soles=targets, heading=face, breath=_NEUTRAL_BREATH)
-        pixels = sprite.astype(np.float32)
-        pixels[..., :3] *= pixels[..., 3:4] / 255
-        shift = face * 8. * pivot * head_weight
-        sample_x = center + (actor.x - center + shift) / width
-        pixels = cv2.remap(pixels, sample_x, actor.y, cv2.INTER_LINEAR)
-        alpha = pixels[..., 3:4]
-        pixels[..., :3] = np.divide(pixels[..., :3] * 255, alpha,
-                                   out=np.zeros_like(pixels[..., :3]), where=alpha > 0)
-        yield np.rint(pixels.clip(0, 255)).astype(np.uint8), soles
+def _rest(actor, heading, ticks):
+    """Use the original patrol's breathing track at a fixed facing."""
+    for tick in range(ticks):
+        t = tick / (ticks - 1)
+        breath = _NEUTRAL_BREATH + .43 * math.sin(2 * math.pi * t) * math.sin(math.pi * t) ** 2
+        yield actor.render(heading=heading, breath=breath)
 
 def build_ikaros(stage: Path, options: dict, assets: dict[str, bytes]) -> dict:
     """Write numbered clips to an existing stage and return their preview route.
@@ -219,12 +194,8 @@ def build_ikaros(stage: Path, options: dict, assets: dict[str, bytes]) -> dict:
         anchor = anchors[node]
         end_x = _ANCHOR_X[1 - node]
         with (stage / f"{base_id}.rgb").open("wb") as stream:
-            stream.write(anchor)
-            for tick in range(1, FPS - 1):
-                t = tick / (FPS - 1)
-                breath = _NEUTRAL_BREATH + .43 * math.sin(2 * math.pi * t) * math.sin(math.pi * t) ** 2
-                stream.write(render(x, actor.render(heading=heading, breath=breath)))
-            stream.write(anchor)
+            for pose in _rest(actor, heading, FPS):
+                stream.write(render(x, pose))
         route.append(base_id)
 
         if settings["wing"]:
@@ -243,9 +214,11 @@ def build_ikaros(stage: Path, options: dict, assets: dict[str, bytes]) -> dict:
                 pose = actor.posed(soles=soles, phase=phase, strength=strength,
                                     heading=heading, breath=_NEUTRAL_BREATH)
                 stream.write(render(x + heading * dx, pose))
-            stream.write(render(end_x, neutral(heading)) * 5)
-            for pose in _turn(actor, heading):
+            # Finish the last step before flipping. The approved patrol holds
+            # the old facing for 16 frames and the new facing for 8.
+            for pose in _rest(actor, heading, _TURN_BEFORE):
                 stream.write(render(end_x, pose))
-            stream.write(anchors[1 - node])
+            for pose in _rest(actor, -heading, _TURN_AFTER):
+                stream.write(render(end_x, pose))
         route.append(base_id + 1)
     return {"clip_ids": sorted(route), "route": route}

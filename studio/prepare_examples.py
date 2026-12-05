@@ -32,8 +32,7 @@ def main():
     OUTPUT.mkdir(parents=True, exist_ok=True)
     wing = original_wing()
     (OUTPUT / "ikaros-demo-wing.png").write_bytes(wing)
-    save_example("ikaros", {"walk_speed": .9, "stride": .8, "wing": 1.2, "wing_timing": .8},
-                 assets={"wing": wing})
+    save_example("ikaros", {"walk_speed": 1., "stride": 1., "wing": 1., "wing_timing": 1.})
     source = build_eyja_sequence_zip()
     (OUTPUT / "eyja-sequences.zip").write_bytes(source)
     save_example("eyja", {}, sequences=source)
