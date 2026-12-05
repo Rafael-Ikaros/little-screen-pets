@@ -28,6 +28,10 @@ _CROPS = {
 }
 _ANCHOR_X = (89., 137.)
 _NEUTRAL_BREATH = .5
+_OPENING_REST = 30
+# Quiet dwell after arrival, measured at the left and right anchors in the
+# approved patrol preview. The optional wingbeat is a separate action.
+_ARRIVAL_REST = (61, 49)
 _TURN_BEFORE = 16
 _TURN_AFTER = 8
 _OPTION_LIMITS = {
@@ -188,15 +192,19 @@ def build_ikaros(stage: Path, options: dict, assets: dict[str, bytes]) -> dict:
         return scene(back, pose[0], x, pose[1])[..., ::-1].tobytes()
 
     anchors = [render(x, neutral(heading)) for x, heading in zip(_ANCHOR_X, (1, -1))]
-    route = []
+    clip_ids = []
     for node, (x, heading) in enumerate(zip(_ANCHOR_X, (1, -1))):
         base_id = node * 8
         anchor = anchors[node]
-        end_x = _ANCHOR_X[1 - node]
+        end_node = 1 - node
+        end_x = _ANCHOR_X[end_node]
         with (stage / f"{base_id}.rgb").open("wb") as stream:
-            for pose in _rest(actor, heading, FPS):
+            # The starting key synchronizes clips. Playback presents each
+            # following frame, including the neutral opening pose.
+            stream.write(anchor)
+            for pose in _rest(actor, heading, _OPENING_REST if node == 0 else FPS - 1):
                 stream.write(render(x, pose))
-        route.append(base_id)
+        clip_ids.extend((base_id, base_id + 1))
 
         if settings["wing"]:
             with (stage / f"{base_id + 5}.rgb").open("wb") as stream:
@@ -206,7 +214,7 @@ def build_ikaros(stage: Path, options: dict, assets: dict[str, bytes]) -> dict:
                     pose = actor.render(heading=heading, wing=tick / ticks, breath=_NEUTRAL_BREATH)
                     stream.write(render(x, pose))
                 stream.write(anchor)
-            route.append(base_id + 5)
+            clip_ids.append(base_id + 5)
 
         with (stage / f"{base_id + 1}.rgb").open("wb") as stream:
             stream.write(anchor)
@@ -214,11 +222,13 @@ def build_ikaros(stage: Path, options: dict, assets: dict[str, bytes]) -> dict:
                 pose = actor.posed(soles=soles, phase=phase, strength=strength,
                                     heading=heading, breath=_NEUTRAL_BREATH)
                 stream.write(render(x + heading * dx, pose))
-            # Finish the last step before flipping. The approved patrol holds
-            # the old facing for 16 frames and the new facing for 8.
+            for pose in _rest(actor, heading, _ARRIVAL_REST[end_node]):
+                stream.write(render(end_x, pose))
             for pose in _rest(actor, heading, _TURN_BEFORE):
                 stream.write(render(end_x, pose))
             for pose in _rest(actor, -heading, _TURN_AFTER):
                 stream.write(render(end_x, pose))
-        route.append(base_id + 1)
-    return {"clip_ids": sorted(route), "route": route}
+    route = [0, 1, 9]
+    if settings["wing"]:
+        route.append(5)
+    return {"clip_ids": sorted(clip_ids), "route": route}
