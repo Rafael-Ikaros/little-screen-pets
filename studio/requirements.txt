@@ -1,0 +1,6 @@
+fastapi>=0.115,<1
+uvicorn>=0.30,<1
+numpy>=1.26,<3
+opencv-python>=4.8,<5
+Pillow>=10
+lz4==4.4.5

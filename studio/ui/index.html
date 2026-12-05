@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>小屏桌宠工坊</title>
+  <link rel="stylesheet" href="/ui/style.css">
+  <script defer src="/ui/app.js"></script>
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="brand">
+        <span class="brand-icon" aria-hidden="true"><i></i></span>
+        <span>小屏桌宠工坊</span>
+      </div>
+      <div class="local-label"><span class="status-dot" aria-hidden="true"></span>本地工作台</div>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <div class="workspace-heading">
+      <div>
+        <h1>动画工作台</h1>
+        <p>选择桌宠、调整动作，为小屏生成预览与外闪资源。</p>
+      </div>
+      <button class="button primary" id="generate" type="button" disabled>
+        <span class="generate-icon" aria-hidden="true">✦</span><span id="generate-label">生成预览和外闪包</span>
+      </button>
+    </div>
+
+    <div class="workbench">
+      <aside class="project-column" aria-labelledby="project-heading">
+        <h2 class="column-heading" id="project-heading">角色工程</h2>
+        <div class="project-list" role="group" aria-label="选择角色">
+          <button class="project-button" type="button" data-preset="ikaros" aria-pressed="true">
+            <span class="project-thumb ikaros" aria-hidden="true">
+              <video muted playsinline preload="metadata"></video>
+            </span>
+            <span class="project-text"><strong>伊卡洛斯</strong><small>部件与动作</small></span>
+            <span class="project-chevron" aria-hidden="true"></span>
+          </button>
+          <button class="project-button" type="button" data-preset="eyja" aria-pressed="false">
+            <span class="project-thumb eyja" aria-hidden="true">
+              <video muted playsinline preload="metadata"></video>
+            </span>
+            <span class="project-text"><strong>纯烬艾雅法拉</strong><small>逐帧序列</small></span>
+            <span class="project-chevron" aria-hidden="true"></span>
+          </button>
+        </div>
+        <div class="project-footer">
+          <button class="text-button reset-button" id="reset-project" type="button"><span aria-hidden="true">↺</span> 重置当前工程</button>
+        </div>
+      </aside>
+
+      <section class="panel preview-panel" aria-labelledby="preview-heading">
+        <div class="panel-header">
+          <div class="panel-title">
+            <span class="screen-icon" aria-hidden="true"></span>
+            <h2 id="preview-heading">小屏预览</h2>
+          </div>
+          <div class="source-picker" role="group" aria-label="预览来源">
+            <button type="button" data-source="sample" aria-pressed="true">示例片段</button>
+            <button type="button" data-source="generated" aria-pressed="false" disabled>生成预览</button>
+          </div>
+        </div>
+        <div class="stage">
+          <div class="stage-label"><span aria-hidden="true"></span><span id="resolution">240 × 240 PX</span></div>
+          <div class="viewfinder">
+            <i class="corner top-left" aria-hidden="true"></i><i class="corner top-right" aria-hidden="true"></i>
+            <i class="corner bottom-left" aria-hidden="true"></i><i class="corner bottom-right" aria-hidden="true"></i>
+            <video id="preview" width="240" height="240" preload="auto" muted playsinline loop aria-label="桌宠动画预览"></video>
+            <div class="media-note" id="media-note" role="status">正在加载示例…</div>
+          </div>
+        </div>
+        <div class="transport">
+          <button class="button play-button" id="play" type="button" aria-label="播放" disabled><span aria-hidden="true"></span></button>
+          <input class="range seek" id="seek" type="range" min="0" max="1" step="any" value="0" aria-label="播放进度" disabled>
+          <div class="timecode"><span id="elapsed">00:00.0</span><span aria-hidden="true"> / </span><span id="duration">--:--.-</span></div>
+        </div>
+        <div class="timeline">
+          <div class="timeline-heading"><h3>动作片段</h3><span id="timeline-info"></span></div>
+          <div class="timeline-track" id="timeline-track" aria-label="动作片段时间轴"></div>
+        </div>
+      </section>
+
+      <aside class="inspector" aria-label="工程设置与导出">
+        <section class="panel inspector-panel" id="ikaros-settings">
+          <div class="inspector-header">
+            <div class="panel-title"><span class="sliders-icon" aria-hidden="true"></span><h2>动作参数</h2></div>
+            <button type="button" class="text-button" id="reset-motion">恢复默认</button>
+          </div>
+          <div id="motion-controls" class="motion-controls"></div>
+        </section>
+        <section class="panel inspector-panel" id="ikaros-assets">
+          <div class="inspector-header">
+            <div class="panel-title"><span class="image-icon" aria-hidden="true"></span><h2>部件素材</h2></div>
+            <button type="button" class="text-button" id="reset-parts" disabled>恢复原图</button>
+          </div>
+          <p class="panel-description">为任意部件替换透明 PNG。</p>
+          <div class="parts-grid" id="parts-grid"></div>
+          <button class="text-button example-link" id="apply-example-wing" type="button" hidden>试用示例翅膀 →</button>
+          <p class="input-error" id="parts-error" role="status" hidden></p>
+        </section>
+        <section class="panel inspector-panel" id="eyja-assets" hidden>
+          <div class="inspector-header">
+            <div class="panel-title"><span class="image-icon" aria-hidden="true"></span><h2>源序列</h2></div>
+            <button type="button" class="text-button" id="reset-zip" disabled>恢复示例</button>
+          </div>
+          <p class="panel-description" id="zip-description">将编号的透明 PNG 帧按动作放入 ZIP 根目录下的文件夹。</p>
+          <ul class="directory-list">
+            <li><code>idle/</code><span>待机 · 必需</span></li>
+            <li><code>walk/</code><span>行走 · 必需</span></li>
+            <li><code>gesture/</code><span>专属动作 · 可选</span></li>
+          </ul>
+          <button class="button upload-button" id="pick-zip" type="button" aria-describedby="zip-description"><span aria-hidden="true">＋</span> <span id="zip-label">导入序列 ZIP</span></button>
+          <input id="zip-input" type="file" accept=".zip,application/zip" hidden>
+          <p class="file-info" id="zip-name" hidden></p>
+          <p class="input-error" id="zip-error" role="status" hidden></p>
+          <a class="text-button example-link" id="example-zip" href="/samples/eyja.zip" download>下载示例 ZIP <span aria-hidden="true">↓</span></a>
+        </section>
+        <section class="panel inspector-panel output-panel" aria-labelledby="output-heading">
+          <div class="inspector-header">
+            <div class="panel-title"><span class="package-icon" aria-hidden="true"></span><h2 id="output-heading">外闪导出</h2></div>
+            <span class="job-state" id="job-state" hidden></span>
+          </div>
+          <p class="panel-description" id="job-message" role="status" aria-live="polite">生成后可下载外闪包和报告。</p>
+          <div class="output-metrics" id="output-metrics" hidden></div>
+          <div class="output-links" id="output-links" hidden>
+            <a class="button" id="package-link" download hidden>下载外闪包</a>
+            <a class="button" id="report-link" download hidden>下载报告</a>
+          </div>
+          <button class="text-button" id="retry-job" type="button" hidden>重试生成 →</button>
+        </section>
+      </aside>
+    </div>
+  </main>
+</body>
+</html>
