@@ -5,6 +5,7 @@ import base64
 from contextlib import contextmanager
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -124,7 +125,11 @@ def live_and_export(base, launcher):
     check(presets["has_ikaros_rig"] is False and "ikaros" not in presets,
           "Private preset was exposed in the portable app")
     preset = presets["default_preset"]
-    check(presets[preset]["source_zip"] == "/samples/demo-sequence.zip", "Built-in demo was not available")
+    demo_url = presets[preset]["source_zip"]
+    check(demo_url == "/samples/cream-rabbit.zip", f"Unexpected bundled demo URL: {demo_url}")
+    with ZipFile(BytesIO(request(base, demo_url))) as demo:
+        check(all(any(name.startswith(f"{clip}/") and name.endswith(".png") for name in demo.namelist())
+                  for clip in ("idle", "walk", "gesture")), "Bundled demo ZIP is missing action frames")
     project = {"name": "Portable smoke", "preset": preset}
     frame = api(base, "/api/render-frame", {"project": project, "frame": 1, "onion": True})
     prefix, encoded = frame["image"].split(",", 1)
