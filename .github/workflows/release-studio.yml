@@ -1,0 +1,105 @@
+name: Studio Windows portable
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: studio-portable-${{ github.ref }}
+
+env:
+  STUDIO_ZIP: little-screen-pets-studio-windows-x64.zip
+  STUDIO_CHECKSUM: SHA256SUMS.txt
+
+jobs:
+  package:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    outputs:
+      size_bytes: ${{ steps.build.outputs.size_bytes }}
+      sha256: ${{ steps.build.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Build portable ZIP
+        id: build
+        shell: pwsh
+        run: |
+          python studio/build_portable.py --output dist
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $zip = Get-Item "dist/$env:STUDIO_ZIP"
+          $sha = (Get-FileHash $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          "size_bytes=$($zip.Length)" >> $env:GITHUB_OUTPUT
+          "sha256=$sha" >> $env:GITHUB_OUTPUT
+          @(
+            "### Studio Windows x64 portable"
+            ""
+            "| File | Size | SHA-256 |"
+            "| --- | ---: | --- |"
+            "| $($zip.Name) | $($zip.Length) bytes | $sha |"
+          ) >> $env:GITHUB_STEP_SUMMARY
+      - name: Smoke test extracted ZIP with stock Chromium
+        shell: pwsh
+        run: |
+          "### Portable smoke" >> $env:GITHUB_STEP_SUMMARY
+          python studio/smoke_portable.py "dist/$env:STUDIO_ZIP" | Tee-Object -Variable smoke
+          $status = $LASTEXITCODE
+          $smoke | ForEach-Object { "- $_" } >> $env:GITHUB_STEP_SUMMARY
+          exit $status
+      - uses: actions/upload-artifact@v7
+        with:
+          name: studio-windows-x64
+          path: |
+            dist/${{ env.STUDIO_ZIP }}
+            dist/${{ env.STUDIO_CHECKSUM }}
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: studio-windows-x64
+          path: dist
+      - name: Publish verified release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          BUILT_SIZE: ${{ needs.package.outputs.size_bytes }}
+          BUILT_SHA256: ${{ needs.package.outputs.sha256 }}
+        working-directory: dist
+        run: |
+          sha256sum --check "$STUDIO_CHECKSUM"
+          test "$(stat -c%s "$STUDIO_ZIP")" = "$BUILT_SIZE"
+          test "$(sha256sum "$STUDIO_ZIP" | cut -d ' ' -f 1)" = "$BUILT_SHA256"
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "$STUDIO_ZIP" "$STUDIO_CHECKSUM" --clobber
+          else
+            notes=$(mktemp)
+            trap 'rm -f "$notes"' EXIT
+            cat > "$notes" <<EOF
+          ## 小屏桌宠工坊 · Windows x64 便携版
+
+          下载 \`$STUDIO_ZIP\`（$BUILT_SIZE 字节，压缩后大小）。完整解压到可写目录，再双击 \`Start Studio.cmd\`。Python 已随包附带，工坊会在默认浏览器打开。
+
+          内置自制奶油兔演示，可直接编辑、预览和导出，也可以导入自己的透明 PNG 序列。发行包不包含私有角色素材。
+
+          ZIP 的 SHA-256 为 \`$BUILT_SHA256\`，也可下载 \`$STUDIO_CHECKSUM\` 核对。
+          EOF
+            gh release create "$RELEASE_TAG" "$STUDIO_ZIP" "$STUDIO_CHECKSUM" --verify-tag --notes-file "$notes"
+          fi

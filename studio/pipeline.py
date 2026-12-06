@@ -7,10 +7,14 @@ import sys
 from tempfile import TemporaryDirectory
 import zlib
 
-import cv2
 import numpy as np
 
 from tools import build_patrol_pack as packer
+
+try:
+    import cv2
+except ImportError:
+    cv2 = None
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "firmware/output/studio"
@@ -18,49 +22,43 @@ FIRMWARE = ROOT / "firmware/images/patrol-128mhz.hex"
 ACTION_NAMES = {0: "rest", 1: "walk", 5: "gesture"}
 
 
-def write_preview(package, route):
-    blob = package.read_bytes()
-    header = packer.HEADER.unpack_from(blob)
-    if header[:7] != (b"EYJADLT1", 3, 240, 240, 40, 6, 16):
-        raise ValueError("预览器只能读取本原型生成的 v3 外闪包")
-    _, _, _, _, _, _, _, colors, palette_offset, directory, length, crc, *_ = header
-    if length != len(blob) or crc != zlib.crc32(blob[64:]):
-        raise ValueError("外闪包大小或 CRC32 校验失败")
-    palette = np.frombuffer(blob, "<u2", count=colors, offset=palette_offset)
-    bgr = packer.expanded_rgb(palette).astype(np.uint8)[:, ::-1].copy()
-    path = package.with_name("preview.webm")
+def _preview_frames(blob, directory, route, palette, events):
+    total = 0
+    node = 0
+    previous = None
+    for clip in route:
+        node_id, action = divmod(clip, 8)
+        if node_id != node or action not in ACTION_NAMES:
+            raise ValueError(f"预览路线无法从当前站位播放片段 {clip}")
+        _, count, table, _ = packer.CLIP.unpack_from(blob, directory + clip * packer.CLIP.size)
+        if not 2 <= count <= 1024:
+            raise ValueError(f"片段 {clip} 的帧数超出固件范围")
+        events.append({"action": ACTION_NAMES[action], "clip": clip, "start": total, "frames": count - 1})
+        offset, flags = packer.FRAME.unpack_from(blob, table)
+        if flags != packer.KEY | 57_600:
+            raise ValueError(f"片段 {clip} 缺少完整起始画面")
+        pixels = np.frombuffer(blob, np.uint8, 57_600, offset).reshape(240, 240).copy()
+        if previous is not None and not np.array_equal(previous, pixels):
+            raise ValueError(f"片段 {clip} 的起始画面与上一段结尾不一致")
+        for frame in range(1, count):
+            offset, size = packer.FRAME.unpack_from(blob, table + frame * packer.FRAME.size)
+            if size:
+                packer.decode_delta(blob[offset:offset + size], pixels)
+            yield palette[pixels]
+        total += count - 1
+        previous = pixels
+        if action == 1:
+            node ^= 1
+
+
+def _write_opencv_preview(path, frames, events):
     video = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"VP90"), 40, (240, 240))
     if not video.isOpened():
         raise RuntimeError("缺少支持 VP9/WebM 的 OpenCV 视频编码器")
 
-    events = []
-    total = 0
-    node = 0
-    previous = None
     try:
-        for clip in route:
-            node_id, action = divmod(clip, 8)
-            if node_id != node or action not in ACTION_NAMES:
-                raise ValueError(f"预览路线无法从当前站位播放片段 {clip}")
-            _, count, table, _ = packer.CLIP.unpack_from(blob, directory + clip * packer.CLIP.size)
-            if not 2 <= count <= 1024:
-                raise ValueError(f"片段 {clip} 的帧数超出固件范围")
-            events.append({"action": ACTION_NAMES[action], "clip": clip, "start": total, "frames": count - 1})
-            offset, flags = packer.FRAME.unpack_from(blob, table)
-            if flags != packer.KEY | 57_600:
-                raise ValueError(f"片段 {clip} 缺少完整起始画面")
-            pixels = np.frombuffer(blob, np.uint8, 57_600, offset).reshape(240, 240).copy()
-            if previous is not None and not np.array_equal(previous, pixels):
-                raise ValueError(f"片段 {clip} 的起始画面与上一段结尾不一致")
-            for frame in range(1, count):
-                offset, size = packer.FRAME.unpack_from(blob, table + frame * packer.FRAME.size)
-                if size:
-                    packer.decode_delta(blob[offset:offset + size], pixels)
-                video.write(bgr[pixels])
-            total += count - 1
-            previous = pixels
-            if action == 1:
-                node ^= 1
+        for frame in frames:
+            video.write(frame)
     finally:
         video.release()
 
@@ -73,8 +71,36 @@ def write_preview(package, route):
             pts.append(cap.get(cv2.CAP_PROP_POS_MSEC))
     finally:
         cap.release()
-    if len(pts) != total or not np.allclose(np.diff(pts), 25):
+    if len(pts) != sum(event["frames"] for event in events) or not np.allclose(np.diff(pts), 25):
         raise ValueError("视频帧数或 25 ms 时间戳间隔校验失败")
+
+
+def write_preview(package, route):
+    blob = package.read_bytes()
+    header = packer.HEADER.unpack_from(blob)
+    if header[:7] != (b"EYJADLT1", 3, 240, 240, 40, 6, 16):
+        raise ValueError("预览器只能读取本原型生成的 v3 外闪包")
+    _, _, width, height, _, _, _, colors, palette_offset, directory, length, crc, *_ = header
+    if length != len(blob) or crc != zlib.crc32(blob[64:]):
+        raise ValueError("外闪包大小或 CRC32 校验失败")
+    palette = np.frombuffer(blob, "<u2", count=colors, offset=palette_offset)
+    rgb = packer.expanded_rgb(palette).astype(np.uint8)
+    events = []
+    path = package.with_name("preview.webm")
+    if cv2 is None:
+        from .preview_webm import write_vp8_webm
+
+        frames = _preview_frames(blob, directory, route, rgb, events)
+        with TemporaryDirectory(prefix="preview-", dir=path.parent) as folder:
+            preview = Path(folder) / path.name
+            with preview.open("wb") as stream:
+                write_vp8_webm(stream, frames, (width, height))
+            preview.replace(path)
+    else:
+        bgr = rgb[:, ::-1].copy()
+        frames = _preview_frames(blob, directory, route, bgr, events)
+        _write_opencv_preview(path, frames, events)
+    total = sum(event["frames"] for event in events)
     return {"frames": total, "fps": 40, "seconds": total / 40, "events": events}
 
 

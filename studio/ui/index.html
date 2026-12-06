@@ -16,11 +16,12 @@
     </div>
   </header>
 
-  <main class="shell workspace">
+  <p id="startup-status" class="shell" role="status" hidden></p>
+  <main id="workspace" class="shell workspace" inert>
     <section class="toolbar panel" aria-label="工程工具栏">
       <label class="field project-name"><span>工程名称</span><input id="project-name" type="text" maxlength="80" autocomplete="off"></label>
       <label class="field"><span>角色模板</span>
-        <select id="preset"><option value="ikaros">伊卡洛斯</option><option value="eyja">纯烬艾雅法拉</option></select>
+        <select id="preset"></select>
       </label>
       <label class="field saved-project"><span>已保存工程</span><select id="projects"><option value="">选择工程…</option></select></label>
       <div class="toolbar-actions">
@@ -62,7 +63,7 @@
           <h2 id="preview-heading">小屏预览</h2>
           <div class="segmented" role="group" aria-label="预览模式">
             <button type="button" data-mode="live" aria-pressed="true">实时编辑</button>
-            <button type="button" data-mode="reference" aria-pressed="false">原素材参考</button>
+            <button type="button" data-mode="reference" aria-pressed="false" hidden>原素材参考</button>
             <button type="button" data-mode="exported" aria-pressed="false">外闪解码 · 40 FPS</button>
           </div>
         </div>
@@ -84,7 +85,7 @@
             <canvas id="canvas" width="240" height="240" tabindex="0" aria-label="实时画布，点选或拖动枢轴" aria-describedby="canvas-help"></canvas>
             <canvas id="guides" width="240" height="240" aria-hidden="true"></canvas>
             <video id="preview" width="240" height="240" preload="auto" muted playsinline loop aria-label="桌宠动画预览" hidden></video>
-            <p class="media-note" id="media-note" role="status">正在渲染第 0 帧…</p>
+            <p class="media-note" id="media-note" role="status">正在载入工坊…</p>
           </div>
         </div>
         <div class="stage-footer" id="stage-footer">

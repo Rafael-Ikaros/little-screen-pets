@@ -2,6 +2,10 @@
 
 给 GD32E230 小板做的独立桌宠。接上 5 V，角色就会在 240 × 240 的小屏幕上活动。动画存在板载 SPI NOR，电脑只在制作和烧录时使用。
 
+## Windows 便携工坊
+
+从 [GitHub Releases](https://github.com/Rafael-Ikaros/little-screen-pets/releases) 下载 Windows x64 ZIP，完整解压后双击 `Start Studio.cmd`。运行环境随包附带。可以在浏览器里编辑内置演示或导入自己的透明 PNG 序列，查看 40 FPS 解码预览并下载 v3 外闪包。发行包使用自制演示素材。需要本地角色素材的开发工作流见 [工坊说明](studio/README.md)。
+
 | 角色 | 上电后会做什么 | 原速预览 | 下载素材 |
 | --- | --- | --- | --- |
 | 纯烬艾雅法拉 | 在两个站位间走走停停，偶尔互动、坐卧或拿出法杖，随机施放三种技能 | [漫步与施法](assets/eyja/patrol/preview.webm) | [漫步与随机施法包](assets/eyja/patrol/patrol.bin) |

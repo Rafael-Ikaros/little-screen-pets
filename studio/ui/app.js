@@ -12,7 +12,6 @@ const SIDE = 240;
 const FPS = 40;
 const FLASH_BYTES = 16 * 2 ** 20;
 const LAST_PROJECT = "little-screen-pets.last-project";
-const LABELS = { ikaros: "伊卡洛斯", eyja: "纯烬艾雅法拉" };
 const SLOTS = {
   background: ["背景", "景"], body: ["身体", "身"], ahoge: ["呆毛", "发"],
   far_leg: ["远侧腿", "远"], near_leg: ["近侧腿", "近"], wing: ["翅膀", "翼"],
@@ -63,7 +62,7 @@ const transformInputs = new Map();
 let optionInputs = new Map();
 let presets = {};
 let projects = [];
-let active = newDraft("ikaros");
+let active;
 let requestNumber = 0;
 let frameController;
 let renderTimer;
@@ -76,7 +75,11 @@ let videoInfo;
 let frameNote = "";
 let mediaError = "";
 
-function newDraft(preset, project = { name: LABELS[preset] + "工程", preset, options: {}, assets: {}, transforms: {} }) {
+function presetLabel(preset) {
+  return presets[preset].label;
+}
+
+function newDraft(preset, project = { name: presetLabel(preset) + "工程", preset, options: {}, assets: {}, transforms: {} }) {
   return {
     project, slot: "body", mode: "live", zoom: 240, clip: 0, frame: 0, clips: [],
     revision: 0, editCount: 0, dirty: !project.id, scene: null, pose: null, result: null,
@@ -171,22 +174,22 @@ function renderToolbar() {
 
 async function listProjects() {
   const result = await json("/api/projects");
-  projects = result.projects;
+  projects = result.projects.filter((project) => presets[project.preset]?.label);
   $("projects").replaceChildren(new Option("选择工程…", ""), ...projects.map(
-    (project) => new Option(project.name + " · " + LABELS[project.preset], project.id),
+    (project) => new Option(project.name + " · " + presetLabel(project.preset), project.id),
   ));
   renderToolbar();
 }
 
-function activate(draft) {
-  stopPlayback();
+function activate(draft, persist = true) {
+  if (active) stopPlayback();
   if (drag) endDrag(drag.pointer);
   cancelFrame();
   active = draft;
   drafts[draft.project.preset] = draft;
   frameNote = "";
   mediaError = "";
-  remember(draft.project);
+  if (persist) remember(draft.project);
   paintLive();
   renderToolbar();
   renderParts();
@@ -206,6 +209,7 @@ async function openProject(id) {
   try {
     const project = await json("/api/projects/" + encodeURIComponent(id), undefined, controller.signal);
     if (controller.signal.aborted) return;
+    if (!presets[project.preset]?.label) throw new Error("本地缺少该工程使用的角色模板。");
     activate(newDraft(project.preset, project));
   } catch (error) {
     if (!controller.signal.aborted) {
@@ -302,7 +306,7 @@ function renderParts() {
     button.innerHTML = '<span class="part-thumb" aria-hidden="true"></span><span class="part-copy"><strong></strong><small></small></span>';
     const thumb = button.querySelector(".part-thumb");
     thumb.textContent = glyph;
-    const thumbnail = assets[slot] || (preset === "ikaros" ? "/api/parts/" + slot + ".png" : "");
+    const thumbnail = assets[slot] || (preset === "ikaros" && presets.has_ikaros_rig ? "/api/parts/" + slot + ".png" : "");
     if (thumbnail) {
       const img = new Image();
       img.alt = "";
@@ -320,7 +324,7 @@ function renderParts() {
   $("sequence-tools").hidden = preset !== "eyja";
   $("pick-zip").disabled = active.imports.has("zip");
   $("reset-zip").disabled = !sequences && !active.imports.has("zip");
-  $("sequence-name").textContent = active.names.zip || (sequences ? "已保存的序列 ZIP" : "当前使用示例序列");
+  $("sequence-name").textContent = active.names.zip || (sequences ? "已保存的序列 ZIP" : presetLabel(preset));
   link("example-zip", presets.eyja?.source_zip);
   note("asset-status", active.assetStatus);
   renderPartSelection();
@@ -541,7 +545,7 @@ async function renderFrame(whileSliding = false) {
         if (error.status !== 404 || !valid()) throw error;
       }
     }
-    const project = { ...draft.project, name: draft.project.name.trim() || LABELS[draft.project.preset] };
+    const project = { ...draft.project, name: draft.project.name.trim() || presetLabel(draft.project.preset) };
     result ??= await json("/api/render-frame", { ...payload, project }, signal);
     if (!valid()) return false;
     const [image, previous, next] = await Promise.all([
@@ -830,6 +834,7 @@ function selectedVideo() {
 
 function setMode(mode) {
   if (active.mode === mode) return;
+  if (mode === "reference" && !localURL(presets[active.project.preset]?.reference_preview)) return;
   stopPlayback();
   cancelFrame();
   active.mode = mode;
@@ -840,7 +845,10 @@ function setMode(mode) {
 
 function renderMode() {
   const live = active.mode === "live";
-  for (const button of all("[data-mode]")) buttonState(button, button.dataset.mode === active.mode);
+  for (const button of all("[data-mode]")) {
+    if (button.dataset.mode === "reference") button.hidden = !localURL(presets[active.project.preset]?.reference_preview);
+    buttonState(button, button.dataset.mode === active.mode);
+  }
   canvas.hidden = $("guides").hidden = !live;
   $("live-tools").hidden = $("stage-footer").hidden = !live;
   video.hidden = live;
@@ -1120,7 +1128,7 @@ async function generate() {
   renderToolbar();
   renderOutput();
   try {
-    const { id } = await json("/api/jobs", { ...draft.project, name: draft.project.name.trim() || LABELS[draft.project.preset] });
+    const { id } = await json("/api/jobs", { ...draft.project, name: draft.project.name.trim() || presetLabel(draft.project.preset) });
     if (!id) throw new Error("服务未返回导出任务编号。");
     while (true) {
       const job = await json("/api/jobs/" + encodeURIComponent(id));
@@ -1268,7 +1276,7 @@ $("prev-frame").addEventListener("click", () => chooseFrame(timelineState().fram
 $("next-frame").addEventListener("click", () => chooseFrame(timelineState().frame + 1));
 $("play").addEventListener("click", togglePlayback);
 document.addEventListener("keydown", (event) => {
-  if (event.altKey || event.ctrlKey || event.metaKey || event.defaultPrevented ||
+  if ($("workspace").inert || event.altKey || event.ctrlKey || event.metaKey || event.defaultPrevented ||
       event.target.closest("input, select, textarea, summary, [contenteditable]")) return;
   if (event.code === "Space" && !event.repeat && !event.target.closest("button, a") && !$("play").disabled) {
     event.preventDefault();
@@ -1281,14 +1289,14 @@ document.addEventListener("keydown", (event) => {
 
 for (const event of ["timeupdate", "loadedmetadata", "durationchange", "seeked", "play", "pause"]) {
   video.addEventListener(event, () => {
-    if (active.mode !== "live") updateTimeline();
+    if (active && active.mode !== "live") updateTimeline();
   });
 }
 video.addEventListener("loadeddata", () => {
-  if (active.mode !== "live") note("media-note", "");
+  if (active && active.mode !== "live") note("media-note", "");
 });
 video.addEventListener("error", () => {
-  if (active.mode === "live" || !videoURL || !video.error) return;
+  if (!active || active.mode === "live" || !videoURL || !video.error) return;
   mediaError = "视频加载失败，请检查预览文件。";
   note("media-note", mediaError);
   updateTimeline();
@@ -1307,20 +1315,24 @@ $("copy-command").addEventListener("click", async () => {
 
 async function start() {
   const saved = lastProject();
-  activate(active);
-  const [, records] = await Promise.allSettled([
-    json("/api/presets").then((result) => {
-      presets = result;
-      renderParts();
-      renderMode();
-      renderOutput();
-    }),
-    listProjects(),
-    saved && openProject(saved),
-  ]);
-  if (records.status === "rejected" && !active.saveStatus) {
+  try {
+    presets = await json("/api/presets");
+  } catch (error) {
+    note("startup-status", message(error));
+    return;
+  }
+  const available = presets.has_ikaros_rig ? ["ikaros", "eyja"] : ["eyja"];
+  $("preset").replaceChildren(...available.map((preset) => new Option(presetLabel(preset), preset)));
+  activate(newDraft(presets.default_preset), false);
+  try {
+    await listProjects();
+    if (saved && projects.some((project) => project.id === saved)) await openProject(saved);
+    else remember(active.project);
+  } catch {
     active.saveStatus = "工程列表暂时无法读取。";
     renderToolbar();
+  } finally {
+    $("workspace").inert = false;
   }
 }
 

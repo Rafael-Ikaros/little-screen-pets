@@ -5,6 +5,7 @@ from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 import hashlib
+from io import BytesIO
 import json
 import logging
 from pathlib import Path
@@ -14,22 +15,26 @@ from typing import Literal
 from uuid import uuid4
 import webbrowser
 
-import cv2
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
+from PIL import Image
 from pydantic import BaseModel, Field
 import uvicorn
 
+from .demo_sequence import build_demo_sequence_zip
 from .pipeline import ACTION_NAMES, FIRMWARE, OUTPUT, ROOT, export, make_scene
 from .project import HEX_ID, SLOTS, Project, data_url, list_projects, load_project, materials, save_project
+from .sequences import local_eyja_sequence_zip, local_eyja_source
 
 UI = Path(__file__).with_name("ui")
-SAMPLE_DIR = ROOT.parent / "GD32E230-LaoWang/Project/output/ikaros-crown"
+SIBLING = ROOT.parent / "GD32E230-LaoWang"
+SAMPLE_DIR = SIBLING / "Project/output/ikaros-crown"
 SAMPLE_VIDEOS = {
     "ikaros": SAMPLE_DIR / "ikaros-patrol-40fps.webm",
     "eyja": ROOT / "assets/eyja/patrol/preview.webm",
 }
+DEMO_ZIP = "cream-rabbit.zip"
 ARTIFACTS = {"preview.webm", "pet.bin", "pet.json"}
 PROJECTS = ROOT / "studio-projects"
 EXPORT_RETENTION = 7 * 24 * 60 * 60
@@ -126,36 +131,64 @@ def index():
 
 @app.get("/api/presets")
 def presets():
-    result = {}
-    for name, path in SAMPLE_VIDEOS.items():
-        item = {"reference_preview": f"/samples/{name}.webm"} if path.is_file() else {}
+    has_ikaros = has_ikaros_rig()
+    result = {"has_ikaros_rig": has_ikaros, "default_preset": "ikaros" if has_ikaros else "eyja"}
+    if local_eyja_source() is None:
+        result["eyja"] = {"label": "奶油兔 · 内置示例", "source_zip": f"/samples/{DEMO_ZIP}"}
+    else:
+        result["eyja"] = {"label": "纯烬艾雅法拉", "source_zip": "/samples/eyja.zip", **local_sample("eyja")}
+    if has_ikaros:
+        ikaros = {"label": "伊卡洛斯", **local_sample("ikaros")}
         reference_timeline = SAMPLE_DIR / "patrol-review.json"
-        if name == "ikaros" and path.is_file() and reference_timeline.is_file():
-            reference = json.loads(reference_timeline.read_text(encoding="utf8"))
-            item["reference_frames"] = reference["frames"]
-        status = OUTPUT / f"{name}-demo/status.json"
-        if status.is_file():
-            saved = json.loads(status.read_text(encoding="utf8"))
-            item.update(
-                example_preview=saved["preview"],
-                example_package=saved["package"],
-                example_report=saved["report"],
-                example_bytes=saved["bytes"],
-                example_frames=saved["frames"],
-                events=saved["events"],
-                crc32=saved.get("crc32"),
-                max_wire_us=saved.get("max_wire_us"),
-                max_wire_bytes=saved.get("max_wire_bytes"),
-                flash_address=saved.get("flash_address"),
-                firmware=saved.get("firmware", FIRMWARE.name),
-                motion=saved.get("motion"),
-            )
-        result[name] = item
-    if (OUTPUT / "eyja-sequences.zip").is_file():
-        result["eyja"]["source_zip"] = "/samples/eyja.zip"
-    if (OUTPUT / "ikaros-demo-wing.png").is_file():
-        result["ikaros"]["replacement_png"] = "/samples/ikaros-demo-wing.png"
+        if "reference_preview" in ikaros and reference_timeline.is_file():
+            try:
+                ikaros["reference_frames"] = json.loads(reference_timeline.read_text(encoding="utf8"))["frames"]
+            except (OSError, ValueError, KeyError, TypeError):
+                log.info("Could not read the local Ikaros reference timeline")
+        if (OUTPUT / "ikaros-demo-wing.png").is_file():
+            ikaros["replacement_png"] = "/samples/ikaros-demo-wing.png"
+        result["ikaros"] = ikaros
     return result
+
+
+def has_ikaros_rig():
+    required = ("tools/ikaros_patrol_actor.py", "tools/preview_ikaros_patrol.py", "assets/ikaros/classic-v2/background.png")
+    try:
+        if not all((SIBLING / path).is_file() for path in required):
+            return False
+        from .ikaros import SOURCE
+
+        return SOURCE.is_file()
+    except (ImportError, OSError):
+        return False
+
+
+def local_sample(name):
+    item = {}
+    if SAMPLE_VIDEOS[name].is_file():
+        item["reference_preview"] = f"/samples/{name}.webm"
+    folder = OUTPUT / f"{name}-demo"
+    if not all((folder / filename).is_file() for filename in ARTIFACTS):
+        return item
+    try:
+        saved = json.loads((folder / "status.json").read_text(encoding="utf8"))
+        item.update(
+            example_preview=saved["preview"],
+            example_package=saved["package"],
+            example_report=saved["report"],
+            example_bytes=saved["bytes"],
+            example_frames=saved["frames"],
+            events=saved["events"],
+            crc32=saved.get("crc32"),
+            max_wire_us=saved.get("max_wire_us"),
+            max_wire_bytes=saved.get("max_wire_bytes"),
+            flash_address=saved.get("flash_address"),
+            firmware=saved.get("firmware", FIRMWARE.name),
+            motion=saved.get("motion"),
+        )
+    except (OSError, ValueError, KeyError, TypeError):
+        log.info("Could not read the local %s example export", name)
+    return item
 
 
 @app.get("/samples/{preset}.webm")
@@ -168,10 +201,23 @@ def preview_sample(preset: Literal["ikaros", "eyja"]):
 
 @app.get("/samples/eyja.zip")
 def sequence_sample():
-    path = OUTPUT / "eyja-sequences.zip"
-    if not path.is_file():
-        raise HTTPException(404, "样例帧序列尚未生成")
-    return FileResponse(path, filename=path.name)
+    source = local_eyja_source()
+    if source is None:
+        raise HTTPException(404, "本地缺少样例帧序列")
+    try:
+        return zip_download(local_eyja_sequence_zip(source), "eyja-sequences.zip")
+    except (OSError, ValueError) as exc:
+        raise _project_error(exc) from exc
+
+
+@app.get(f"/samples/{DEMO_ZIP}")
+def demo_sequence_sample():
+    return zip_download(build_demo_sequence_zip(), DEMO_ZIP)
+
+
+def zip_download(content, name):
+    headers = {"Content-Disposition": f'attachment; filename="{name}"'}
+    return Response(content, media_type="application/zip", headers=headers)
 
 
 @app.get("/samples/ikaros-demo-wing.png")
@@ -184,7 +230,7 @@ def replacement_sample():
 
 @app.get("/api/parts/{slot}.png")
 def sample_part(slot: str):
-    if slot not in SLOTS["ikaros"]:
+    if slot not in SLOTS["ikaros"] or not has_ikaros_rig():
         raise HTTPException(404, "找不到此部件")
     from .ikaros import default_texture
 
@@ -227,7 +273,10 @@ def scene_for(request):
     if project is None:
         key = request.scene_id
     else:
+        require_preset(project.preset)
         spec = project.model_dump_json(exclude={"name", "id"})
+        if project.preset == "eyja" and project.sequences is None:
+            spec += str(local_eyja_source())
         key = hashlib.sha256(spec.encode("utf8")).hexdigest()
         if key not in scenes:
             assets, source, transforms = materials(project)
@@ -242,11 +291,14 @@ def scene_for(request):
 
 
 def _frame_png(rgb):
-    ok, encoded = cv2.imencode(".png", cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR),
-                               [cv2.IMWRITE_PNG_COMPRESSION, 1])
-    if not ok:
-        raise ValueError("无法编码预览画面")
-    return data_url(encoded.tobytes(), "image/png")
+    encoded = BytesIO()
+    Image.fromarray(rgb).save(encoded, format="PNG", compress_level=1)
+    return data_url(encoded.getvalue(), "image/png")
+
+
+def require_preset(preset):
+    if preset == "ikaros" and not has_ikaros_rig():
+        raise HTTPException(409, "本地缺少伊卡洛斯模板或 OpenCV。请选择逐帧序列模板。")
 
 
 @app.post("/api/render-frame")
@@ -270,12 +322,13 @@ def render_frame(request: FrameRequest):
                         for clip_id, length in sorted(scene.clips.items())]
         return {**meta, **adjacent, "scene_id": key, "image": _frame_png(rgb), "clip": clip,
                 "frame": index, "frames": count, "fps": 40, "clips": clip_details}
-    except (ValueError, OSError, cv2.error) as exc:
+    except (ValueError, OSError) as exc:
         raise _project_error(exc) from exc
 
 
 @app.post("/api/jobs", status_code=202)
 def create_job(request: Project):
+    require_preset(request.preset)
     try:
         assets, source, transforms = materials(request)
     except ValueError as exc:

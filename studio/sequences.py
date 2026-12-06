@@ -22,6 +22,8 @@ from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile, ZipInfo
 import numpy as np
 from PIL import Image, ImageColor, ImageOps
 
+from .demo_sequence import build_demo_sequence_zip
+
 
 SIDE = 240
 FPS = 40
@@ -34,13 +36,23 @@ EYJA_SOURCE = (
     Path(__file__).resolve().parents[2]
     / "GD32E230-LaoWang/Project/output/ark-walk-frames.rgba"
 )
+EYJA_CANVAS = (480, 480)
+EYJA_FRAME_BYTES = math.prod(EYJA_CANVAS) * 4
+EYJA_SOURCE_BYTES = 132 * EYJA_FRAME_BYTES
+
+
+def local_eyja_source() -> Path | None:
+    try:
+        if EYJA_SOURCE.is_file() and EYJA_SOURCE.stat().st_size == EYJA_SOURCE_BYTES:
+            return EYJA_SOURCE
+    except OSError:
+        pass
+    return None
 
 
 def build_eyja_sequence_zip(source: Path | None = None) -> bytes:
     """Export the authorized local Eyja review frames as an editable Studio ZIP."""
     source = EYJA_SOURCE if source is None else source
-    canvas = (480, 480)
-    frame_bytes = canvas[0] * canvas[1] * 4
     try:
         raw = source.open("rb")
     except FileNotFoundError as exc:
@@ -48,14 +60,14 @@ def build_eyja_sequence_zip(source: Path | None = None) -> bytes:
 
     result = io.BytesIO()
     with raw, ZipFile(result, "w", ZIP_DEFLATED) as archive:
-        if raw.seek(0, io.SEEK_END) != 132 * frame_bytes:
+        if raw.seek(0, io.SEEK_END) != EYJA_SOURCE_BYTES:
             raise ValueError(f"Expected 132 premultiplied 480x480 Eyja frames in {source}")
         raw.seek(0)
         # ark-bake.cjs starts Move at 16, returns to Relax at 92 and stops
         # applying root motion after frame 100. The foot span shifts 188 px.
         archive.writestr("info.json", json.dumps({"origin_x": 168, "walk_travel": 188}))
         for index in range(101):
-            frame = Image.frombytes("RGBa", canvas, raw.read(frame_bytes)).convert("RGBA")
+            frame = Image.frombytes("RGBa", EYJA_CANVAS, raw.read(EYJA_FRAME_BYTES)).convert("RGBA")
             png = io.BytesIO()
             frame.save(png, format="PNG")
             name = f"idle/{index:04}.png" if index < 16 else f"walk/{index - 16:04}.png"
@@ -64,8 +76,8 @@ def build_eyja_sequence_zip(source: Path | None = None) -> bytes:
 
 
 @lru_cache(maxsize=1)
-def _sample_zip() -> bytes:
-    return build_eyja_sequence_zip()
+def local_eyja_sequence_zip(source: Path) -> bytes:
+    return build_eyja_sequence_zip(source)
 
 
 def _members(archive: ZipFile) -> tuple[str, dict[str, list[ZipInfo]]]:
@@ -347,8 +359,11 @@ class SequenceScene:
 
 
 def make_sequences(options, source_zip_bytes_or_None, assets, transforms) -> SequenceScene:
-    """Open the ZIP or local Eyja sample for shared preview and export."""
-    source = _sample_zip() if source_zip_bytes_or_None is None else source_zip_bytes_or_None
+    """Open the imported ZIP, local Eyja sample, or built-in demo."""
+    source = source_zip_bytes_or_None
+    if source is None:
+        native = local_eyja_source()
+        source = local_eyja_sequence_zip(native) if native else build_demo_sequence_zip()
     try:
         archive = ZipFile(io.BytesIO(source))
     except BadZipFile as exc:
