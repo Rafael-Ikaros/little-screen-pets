@@ -78,7 +78,43 @@ def write_preview(package, route):
     return {"frames": total, "fps": 40, "seconds": total / 40, "events": events}
 
 
-def export(destination, preset, options, assets=None, sequences=None, progress=print):
+def make_scene(preset, options, assets, sequences, transforms):
+    if preset == "ikaros":
+        from .ikaros import make_ikaros
+
+        return make_ikaros(options, assets, transforms)
+    from .sequences import make_sequences
+
+    return make_sequences(options, sequences, assets, transforms)
+
+
+def bake_scene(stage, scene):
+    motion = {}
+    for clip, count in sorted(scene.clips.items()):
+        if not 1 <= count < 1024:
+            raise ValueError(f"片段 {clip} 有 {count} 帧，支持范围为 1–1023 帧")
+        spans = []
+        max_slip = None
+        with (stage / f"{clip}.rgb").open("wb") as stream:
+            for tick in range(count + 1):
+                pixels, meta = scene.frame(clip, tick)
+                if pixels.shape != (240, 240, 3) or pixels.dtype != np.uint8:
+                    raise ValueError(f"片段 {clip} 需要 240 × 240 RGB888")
+                stream.write(pixels.tobytes())
+                if tick == 0:
+                    continue
+                phase = meta.get("phase") or ACTION_NAMES[clip % 8]
+                if not spans or spans[-1]["phase"] != phase:
+                    spans.append({"phase": phase, "start": tick - 1, "frames": 0})
+                spans[-1]["frames"] += 1
+                slip = meta.get("max_slip_px")
+                if slip is not None:
+                    max_slip = max(max_slip or 0.0, float(slip))
+        motion[clip] = {"phases": spans, "max_slip_px": max_slip}
+    return motion
+
+
+def export(destination, preset, options, assets=None, sequences=None, progress=print, *, transforms=None):
     # Keep compatibility with this workspace's existing wheel cache.
     wheel_cache = ROOT.parent / "GD32E230-LaoWang/.tools/patrol-lz4"
     if wheel_cache.is_dir() and str(wheel_cache) not in sys.path:
@@ -88,37 +124,32 @@ def export(destination, preset, options, assets=None, sequences=None, progress=p
     with TemporaryDirectory(prefix="frames-", dir=destination) as folder:
         stage = Path(folder)
         progress("正在渲染 240 × 240 动作")
-        if preset == "ikaros":
-            from .ikaros import build_ikaros
-
-            result = build_ikaros(stage, options, assets or {})
-        else:
-            from .sequences import build_sequences
-
-            result = build_sequences(stage, sequences)
-        for clip in result["clip_ids"]:
-            count = (stage / f"{clip}.rgb").stat().st_size // (240 * 240 * 3)
-            if not 2 <= count <= 1024:
-                raise ValueError(f"片段 {clip} 有 {count} 帧，支持范围为 2–1024 帧")
-
+        scene = make_scene(preset, options, assets or {}, sequences, transforms or {})
+        motion = bake_scene(stage, scene)
         package = destination / "pet.bin"
         progress("正在压缩外闪素材并逐帧验证")
-        packer.build(stage, package, release=True, clip_ids=result["clip_ids"])
+        packer.build(stage, package, release=True, clip_ids=scene.clips)
 
     progress("正在从外闪包解码 40 FPS 预览")
-    timeline = write_preview(package, result["route"])
+    timeline = write_preview(package, scene.route)
     packing = json.loads(package.with_suffix(".json").read_text(encoding="utf8"))
+    wire = packing["lcd_spi_wire_estimate"]
     report = {
         "preset": preset,
         "options": options,
+        "transforms": transforms or {},
         "replaced_parts": sorted(assets or {}),
         "imported_zip": sequences is not None,
         "player": FIRMWARE.name,
         "sha256": hashlib.sha256(package.read_bytes()).hexdigest(),
         "packing": packing,
+        "motion": motion,
         **timeline,
     }
     package.with_suffix(".json").write_text(
         json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf8"
     )
-    return {"bytes": packing["bytes"], **timeline}
+    return {"bytes": packing["bytes"], "crc32": packing["crc32_payload"],
+            "max_wire_us": wire["max_us"], "max_wire_bytes": wire["max_bytes"],
+            "flash_address": packing["flash_address"], "firmware": FIRMWARE.name,
+            "motion": motion, **timeline}

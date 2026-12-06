@@ -1,73 +1,90 @@
 """Launch with python -m studio.server from the Little Screen Pets repository."""
 
 import argparse
-import base64
-from binascii import Error as EncodingError
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
+import hashlib
 import json
 import logging
 from pathlib import Path
-from threading import Timer
+from threading import Lock, Timer
+from time import time
 from typing import Literal
 from uuid import uuid4
 import webbrowser
 
+import cv2
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 import uvicorn
 
-from .pipeline import FIRMWARE, OUTPUT, ROOT, export
+from .pipeline import ACTION_NAMES, FIRMWARE, OUTPUT, ROOT, export, make_scene
+from .project import HEX_ID, SLOTS, Project, data_url, list_projects, load_project, materials, save_project
 
-OVERRIDES = {"body", "near_leg", "far_leg", "wing"}
 UI = Path(__file__).with_name("ui")
 SAMPLE_DIR = ROOT.parent / "GD32E230-LaoWang/Project/output/ikaros-crown"
 SAMPLE_VIDEOS = {
     "ikaros": SAMPLE_DIR / "ikaros-patrol-40fps.webm",
     "eyja": ROOT / "assets/eyja/patrol/preview.webm",
 }
-IKAROS_FALLBACK = ROOT / "assets/ikaros/quiet-wings/random-demo.webm"
 ARTIFACTS = {"preview.webm", "pet.bin", "pet.json"}
+PROJECTS = ROOT / "studio-projects"
+EXPORT_RETENTION = 7 * 24 * 60 * 60
+EXPORT_KEEP = 12
+CLIP_LABELS = {0: "待机", 1: "行走与换向", 5: "专属动作"}
 log = logging.getLogger(__name__)
 jobs = {}
 
 
-class JobRequest(BaseModel):
-    preset: Literal["ikaros", "eyja"]
-    walk_speed: float = Field(1, ge=.6, le=1.4)
-    stride: float = Field(1, ge=.75, le=1.15)
-    wing: float = Field(1, ge=0, le=1.3)
-    wing_timing: float = Field(1, ge=.7, le=1.4)
-    assets: dict[str, str] = Field(default_factory=dict)
-    sequences: str | None = None
+class FrameRequest(BaseModel):
+    project: Project | None = None
+    scene_id: str | None = Field(None, max_length=64)
+    clip: int | None = None
+    frame: int = 0
+    onion: bool = False
+
+
+def prune_exports(root, now):
+    exports = []
+    allowed = ARTIFACTS | {"status.json"}
+    for status in root.glob("*/status.json"):
+        folder = status.parent
+        if (not HEX_ID.fullmatch(folder.name) or folder.resolve().parent != root.resolve() or
+                folder.is_symlink() or status.is_symlink()):
+            continue
+        try:
+            exports.append((status.stat().st_mtime, folder))
+        except FileNotFoundError:
+            continue
+    for modified, folder in sorted(exports, reverse=True)[EXPORT_KEEP:]:
+        if now - modified < EXPORT_RETENTION:
+            continue
+        try:
+            files = list(folder.iterdir())
+            if any(path.name not in allowed or not path.is_file() or path.is_symlink() for path in files):
+                continue
+            for path in files:
+                path.unlink(missing_ok=True)
+            folder.rmdir()
+        except OSError:
+            log.info("Could not expire export %s", folder.name)
 
 
 @asynccontextmanager
 async def lifespan(app):
     OUTPUT.mkdir(parents=True, exist_ok=True)
+    prune_exports(OUTPUT, time())
+    app.state.scenes = OrderedDict()
+    app.state.scene_lock = Lock()
     with ThreadPoolExecutor(max_workers=1) as worker:
         app.state.worker = worker
         yield
 
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None)
-
-
-def decode_data_url(value, suffix, max_bytes):
-    header, separator, payload = value.partition(",")
-    if not separator or not header.startswith("data:") or not header.endswith(";base64"):
-        raise ValueError("无法读取上传的文件")
-    if len(payload) > 4 * ((max_bytes + 2) // 3):
-        raise ValueError(f"单个 {suffix} 文件上限为 {max_bytes // 1_048_576} MB")
-    decoded = base64.b64decode(payload, validate=True)
-    if len(decoded) > max_bytes:
-        raise ValueError("上传的文件超过大小限制")
-    magic = {"PNG": b"\x89PNG\r\n\x1a\n", "ZIP": b"PK\x03\x04"}
-    if not decoded.startswith(magic[suffix]):
-        raise ValueError(f"上传的文件不是有效的 {suffix}")
-    return decoded
 
 
 def finished(job_id, details):
@@ -82,17 +99,18 @@ def finished(job_id, details):
     }
 
 
-def run_job(job_id, request, assets, sequences):
+def run_job(job_id, request, assets, sequences, transforms):
     def progress(message):
         jobs[job_id] = {"status": "running", "message": message}
 
     destination = OUTPUT / job_id
     try:
-        options = request.model_dump(exclude={"preset", "assets", "sequences"})
-        details = export(destination, request.preset, options, assets, sequences, progress)
+        details = export(destination, request.preset, request.options, assets, sequences, progress,
+                         transforms=transforms)
         result = finished(job_id, details)
         (destination / "status.json").write_text(json.dumps(result), encoding="utf8")
-        jobs[job_id] = result
+        jobs.pop(job_id, None)
+        prune_exports(OUTPUT, time())
     except (OSError, RuntimeError, ValueError) as exc:
         log.exception("Studio export failed")
         jobs[job_id] = {"status": "error", "message": str(exc)}
@@ -103,27 +121,34 @@ def run_job(job_id, request, assets, sequences):
 
 @app.get("/")
 def index():
-    return FileResponse(UI / "index.html")
+    return FileResponse(UI / "index.html", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/api/presets")
 def presets():
     result = {}
     for name, path in SAMPLE_VIDEOS.items():
-        item = {"preview": f"/samples/{name}.webm"} if (
-            path.is_file() or name == "ikaros" and IKAROS_FALLBACK.is_file()
-        ) else {}
+        item = {"reference_preview": f"/samples/{name}.webm"} if path.is_file() else {}
+        reference_timeline = SAMPLE_DIR / "patrol-review.json"
+        if name == "ikaros" and path.is_file() and reference_timeline.is_file():
+            reference = json.loads(reference_timeline.read_text(encoding="utf8"))
+            item["reference_frames"] = reference["frames"]
         status = OUTPUT / f"{name}-demo/status.json"
         if status.is_file():
             saved = json.loads(status.read_text(encoding="utf8"))
             item.update(
-                preview=saved["preview"],
                 example_preview=saved["preview"],
                 example_package=saved["package"],
                 example_report=saved["report"],
                 example_bytes=saved["bytes"],
                 example_frames=saved["frames"],
                 events=saved["events"],
+                crc32=saved.get("crc32"),
+                max_wire_us=saved.get("max_wire_us"),
+                max_wire_bytes=saved.get("max_wire_bytes"),
+                flash_address=saved.get("flash_address"),
+                firmware=saved.get("firmware", FIRMWARE.name),
+                motion=saved.get("motion"),
             )
         result[name] = item
     if (OUTPUT / "eyja-sequences.zip").is_file():
@@ -136,10 +161,8 @@ def presets():
 @app.get("/samples/{preset}.webm")
 def preview_sample(preset: Literal["ikaros", "eyja"]):
     path = SAMPLE_VIDEOS[preset]
-    if preset == "ikaros" and not path.is_file():
-        path = IKAROS_FALLBACK
     if not path.is_file():
-        raise HTTPException(404, "样例预览尚未生成")
+        raise HTTPException(404, "本地缺少原素材参考视频")
     return FileResponse(path, media_type="video/webm")
 
 
@@ -161,7 +184,7 @@ def replacement_sample():
 
 @app.get("/api/parts/{slot}.png")
 def sample_part(slot: str):
-    if slot not in OVERRIDES:
+    if slot not in SLOTS["ikaros"]:
         raise HTTPException(404, "找不到此部件")
     from .ikaros import default_texture
 
@@ -171,27 +194,100 @@ def sample_part(slot: str):
         raise HTTPException(404, "本地没有安装伊卡洛斯样例素材") from exc
 
 
-@app.post("/api/jobs", status_code=202)
-def create_job(request: JobRequest):
+def _project_error(exc):
+    return HTTPException(400, str(exc))
+
+
+@app.get("/api/projects")
+def projects():
+    return {"projects": list_projects(PROJECTS)}
+
+
+@app.get("/api/projects/{project_id}", response_model=Project)
+def open_project(project_id: str):
     try:
-        if request.assets.keys() - OVERRIDES:
-            raise ValueError("发现不支持的部件插槽")
-        if (request.preset == "ikaros" and request.sequences) or (request.preset == "eyja" and request.assets):
-            raise ValueError("请使用当前工程对应的导入方式")
-        assets = {slot: decode_data_url(value, "PNG", 8 << 20) for slot, value in request.assets.items()}
-        source = decode_data_url(request.sequences, "ZIP", 64 << 20) if request.sequences else None
-    except (ValueError, EncodingError) as exc:
-        raise HTTPException(400, str(exc)) from exc
+        return load_project(PROJECTS, project_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(404, "找不到此工程或其中的素材") from exc
+    except (ValueError, OSError) as exc:
+        raise _project_error(exc) from exc
+
+
+@app.post("/api/projects", response_model=Project)
+def store_project(request: Project):
+    try:
+        return save_project(PROJECTS, request)
+    except (ValueError, OSError) as exc:
+        raise _project_error(exc) from exc
+
+
+def scene_for(request):
+    scenes = app.state.scenes
+    project = request.project
+    if project is None:
+        key = request.scene_id
+    else:
+        spec = project.model_dump_json(exclude={"name", "id"})
+        key = hashlib.sha256(spec.encode("utf8")).hexdigest()
+        if key not in scenes:
+            assets, source, transforms = materials(project)
+            scenes[key] = (make_scene(project.preset, project.options, assets, source, transforms), project.preset)
+            if len(scenes) > 4:
+                scenes.popitem(last=False)
+    if key not in scenes:
+        raise HTTPException(404, "实时画面已过期，请重新载入工程")
+    scenes.move_to_end(key)
+    scene, preset = scenes[key]
+    return key, scene, preset
+
+
+def _frame_png(rgb):
+    ok, encoded = cv2.imencode(".png", cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR),
+                               [cv2.IMWRITE_PNG_COMPRESSION, 1])
+    if not ok:
+        raise ValueError("无法编码预览画面")
+    return data_url(encoded.tobytes(), "image/png")
+
+
+@app.post("/api/render-frame")
+def render_frame(request: FrameRequest):
+    try:
+        with app.state.scene_lock:
+            key, scene, preset = scene_for(request)
+            clip = request.clip if request.clip in scene.clips else next(iter(scene.clips))
+            count = scene.clips[clip]
+            index = min(max(0, request.frame), count - 1)
+            rgb, meta = scene.frame(clip, index + 1)
+            adjacent = {}
+            if request.onion and index > 0:
+                adjacent["previous"] = _frame_png(scene.frame(clip, index)[0])
+            if request.onion and index + 1 < count:
+                adjacent["next"] = _frame_png(scene.frame(clip, index + 2)[0])
+        action_labels = {**CLIP_LABELS, 5: "扇翼" if preset == "ikaros" else CLIP_LABELS[5]}
+        clip_details = [{"id": clip_id, "frames": length,
+                         "action": ACTION_NAMES[clip_id % 8],
+                         "label": f"{'朝右' if clip_id < 8 else '朝左'} · {action_labels[clip_id % 8]}"}
+                        for clip_id, length in sorted(scene.clips.items())]
+        return {**meta, **adjacent, "scene_id": key, "image": _frame_png(rgb), "clip": clip,
+                "frame": index, "frames": count, "fps": 40, "clips": clip_details}
+    except (ValueError, OSError, cv2.error) as exc:
+        raise _project_error(exc) from exc
+
+
+@app.post("/api/jobs", status_code=202)
+def create_job(request: Project):
+    try:
+        assets, source, transforms = materials(request)
+    except ValueError as exc:
+        raise _project_error(exc) from exc
     job_id = uuid4().hex
     jobs[job_id] = {"status": "queued", "message": "等待导出…"}
-    app.state.worker.submit(run_job, job_id, request, assets, source)
+    app.state.worker.submit(run_job, job_id, request, assets, source, transforms)
     return {"id": job_id}
 
 
 def output_file(job_id, filename):
-    if job_id not in ("ikaros-demo", "eyja-demo") and (
-        len(job_id) != 32 or any(c not in "0123456789abcdef" for c in job_id)
-    ):
+    if job_id not in ("ikaros-demo", "eyja-demo") and not HEX_ID.fullmatch(job_id):
         raise HTTPException(404)
     path = OUTPUT / job_id / filename
     if not path.is_file():
@@ -212,7 +308,8 @@ def artifact(job_id: str, filename: str):
     if filename not in ARTIFACTS:
         raise HTTPException(404)
     path = output_file(job_id, filename)
-    return FileResponse(path, filename=filename if filename != "preview.webm" else None)
+    headers = {"Cache-Control": "no-cache"} if job_id.endswith("-demo") else None
+    return FileResponse(path, filename=filename if filename != "preview.webm" else None, headers=headers)
 
 
 @app.get("/player.hex")

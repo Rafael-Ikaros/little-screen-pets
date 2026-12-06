@@ -1,4 +1,5 @@
 firmware/output/
+/studio-projects/
 firmware/list/
 *.log
 *.uvguix.*

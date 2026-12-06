@@ -10,130 +10,162 @@
 </head>
 <body>
   <header class="app-header">
-    <div class="header-inner">
-      <div class="brand">
-        <span class="brand-icon" aria-hidden="true"><i></i></span>
-        <span>小屏桌宠工坊</span>
-      </div>
-      <div class="local-label"><span class="status-dot" aria-hidden="true"></span>本地工作台</div>
+    <div class="shell header-inner">
+      <h1><span class="brand-icon" aria-hidden="true"><i></i></span>小屏桌宠工坊</h1>
+      <span class="local-label"><i aria-hidden="true"></i>本地工作台</span>
     </div>
   </header>
 
-  <main class="workspace">
-    <div class="workspace-heading">
-      <div>
-        <h1>动画工作台</h1>
-        <p>选择桌宠、调整动作，为小屏生成预览与外闪资源。</p>
+  <main class="shell workspace">
+    <section class="toolbar panel" aria-label="工程工具栏">
+      <label class="field project-name"><span>工程名称</span><input id="project-name" type="text" maxlength="80" autocomplete="off"></label>
+      <label class="field"><span>角色模板</span>
+        <select id="preset"><option value="ikaros">伊卡洛斯</option><option value="eyja">纯烬艾雅法拉</option></select>
+      </label>
+      <label class="field saved-project"><span>已保存工程</span><select id="projects"><option value="">选择工程…</option></select></label>
+      <div class="toolbar-actions">
+        <button id="save-project" class="button" type="button">保存工程</button>
+        <button id="reset-project" class="button" type="button" title="按当前模板新建未保存副本">重置工程</button>
+        <button id="generate" class="button primary" type="button">导出 40 FPS 外闪包</button>
       </div>
-      <button class="button primary" id="generate" type="button" disabled>
-        <span class="generate-icon" aria-hidden="true">✦</span><span id="generate-label">生成预览和外闪包</span>
-      </button>
-    </div>
+      <p id="project-status" class="toolbar-status" role="status"></p>
+    </section>
 
     <div class="workbench">
-      <aside class="project-column" aria-labelledby="project-heading">
-        <h2 class="column-heading" id="project-heading">角色工程</h2>
-        <div class="project-list" role="group" aria-label="选择角色">
-          <button class="project-button" type="button" data-preset="ikaros" aria-pressed="true">
-            <span class="project-thumb ikaros" aria-hidden="true">
-              <video muted playsinline preload="metadata"></video>
-            </span>
-            <span class="project-text"><strong>伊卡洛斯</strong><small>部件与动作</small></span>
-            <span class="project-chevron" aria-hidden="true"></span>
-          </button>
-          <button class="project-button" type="button" data-preset="eyja" aria-pressed="false">
-            <span class="project-thumb eyja" aria-hidden="true">
-              <video muted playsinline preload="metadata"></video>
-            </span>
-            <span class="project-text"><strong>纯烬艾雅法拉</strong><small>逐帧序列</small></span>
-            <span class="project-chevron" aria-hidden="true"></span>
-          </button>
-        </div>
-        <div class="project-footer">
-          <button class="text-button reset-button" id="reset-project" type="button"><span aria-hidden="true">↺</span> 重置当前工程</button>
+      <aside class="panel parts-panel" aria-labelledby="parts-heading">
+        <div class="panel-header"><h2 id="parts-heading">部件</h2></div>
+        <div class="panel-body">
+          <div id="parts" class="parts-list" role="group" aria-label="选中部件"></div>
+          <div id="asset-tools" class="action-row">
+            <button id="pick-png" class="button" type="button">替换 PNG</button>
+            <button id="reset-png" class="quiet-button" type="button" disabled>恢复原图</button>
+          </div>
+          <input id="png-input" type="file" accept="image/png,.png" hidden>
+          <button id="apply-example-wing" class="quiet-button" type="button" hidden>试用示例翅膀</button>
+          <section id="sequence-tools" class="subsection" hidden>
+            <h3>角色源序列</h3>
+            <p><code>idle/</code>、<code>walk/</code> 必需，<code>gesture/</code> 可选。各目录内放编号的透明 PNG。</p>
+            <div class="action-row">
+              <button id="pick-zip" class="button" type="button">导入序列 ZIP</button>
+              <button id="reset-zip" class="quiet-button" type="button" disabled>恢复示例</button>
+            </div>
+            <input id="zip-input" type="file" accept=".zip,application/zip" hidden>
+            <p id="sequence-name" class="file-info"></p>
+            <a id="example-zip" class="quiet-button" download hidden>下载示例 ZIP</a>
+          </section>
+          <p id="asset-status" class="feedback" role="status" hidden></p>
         </div>
       </aside>
 
       <section class="panel preview-panel" aria-labelledby="preview-heading">
-        <div class="panel-header">
-          <div class="panel-title">
-            <span class="screen-icon" aria-hidden="true"></span>
-            <h2 id="preview-heading">小屏预览</h2>
+        <div class="panel-header preview-header">
+          <h2 id="preview-heading">小屏预览</h2>
+          <div class="segmented" role="group" aria-label="预览模式">
+            <button type="button" data-mode="live" aria-pressed="true">实时编辑</button>
+            <button type="button" data-mode="reference" aria-pressed="false">原素材参考</button>
+            <button type="button" data-mode="exported" aria-pressed="false">外闪解码 · 40 FPS</button>
           </div>
-          <div class="source-picker" role="group" aria-label="预览来源">
-            <button type="button" data-source="sample" aria-pressed="true">示例片段</button>
-            <button type="button" data-source="generated" aria-pressed="false" disabled>生成预览</button>
+        </div>
+        <div class="stage-tools">
+          <div class="segmented" role="group" aria-label="画面缩放">
+            <button type="button" data-zoom="240" aria-pressed="true" title="240 × 240 像素">1×</button>
+            <button type="button" data-zoom="480" aria-pressed="false" title="480 × 480 像素">2×</button>
           </div>
+          <div class="live-tools" id="live-tools">
+            <div class="segmented" role="group" aria-label="角色朝向">
+              <button type="button" data-facing="left" aria-pressed="false">朝左</button>
+              <button type="button" data-facing="right" aria-pressed="false">朝右</button>
+            </div>
+          </div>
+          <span id="stage-format" class="stage-format">240 × 240 PX</span>
         </div>
         <div class="stage">
-          <div class="stage-label"><span aria-hidden="true"></span><span id="resolution">240 × 240 PX</span></div>
-          <div class="viewfinder">
-            <i class="corner top-left" aria-hidden="true"></i><i class="corner top-right" aria-hidden="true"></i>
-            <i class="corner bottom-left" aria-hidden="true"></i><i class="corner bottom-right" aria-hidden="true"></i>
-            <video id="preview" width="240" height="240" preload="auto" muted playsinline loop aria-label="桌宠动画预览"></video>
-            <div class="media-note" id="media-note" role="status">正在加载示例…</div>
+          <div class="viewfinder" id="viewfinder">
+            <canvas id="canvas" width="240" height="240" tabindex="0" aria-label="实时画布，点选或拖动枢轴" aria-describedby="canvas-help"></canvas>
+            <canvas id="guides" width="240" height="240" aria-hidden="true"></canvas>
+            <video id="preview" width="240" height="240" preload="auto" muted playsinline loop aria-label="桌宠动画预览" hidden></video>
+            <p class="media-note" id="media-note" role="status">正在渲染第 0 帧…</p>
           </div>
         </div>
-        <div class="transport">
-          <button class="button play-button" id="play" type="button" aria-label="播放" disabled><span aria-hidden="true"></span></button>
-          <input class="range seek" id="seek" type="range" min="0" max="1" step="any" value="0" aria-label="播放进度" disabled>
-          <div class="timecode"><span id="elapsed">00:00.0</span><span aria-hidden="true"> / </span><span id="duration">--:--.-</span></div>
+        <div class="stage-footer" id="stage-footer">
+          <fieldset class="guide-toggles">
+            <legend class="sr-only">画布辅助层</legend>
+            <label><input type="checkbox" data-guide="ground" checked>地面线</label>
+            <label><input type="checkbox" data-guide="stations" checked>站位</label>
+            <label><input type="checkbox" data-guide="feet" checked>脚底</label>
+            <label><input type="checkbox" data-guide="pivots" checked>枢轴</label>
+            <label><input type="checkbox" data-guide="onion">重影</label>
+          </fieldset>
+          <p id="canvas-help">拖动枢轴移动部件。重影中，青色表示前一帧，粉色表示后一帧。</p>
         </div>
-        <div class="timeline">
-          <div class="timeline-heading"><h3>动作片段</h3><span id="timeline-info"></span></div>
-          <div class="timeline-track" id="timeline-track" aria-label="动作片段时间轴"></div>
+        <p class="preview-status" id="preview-status" role="status" hidden></p>
+      </section>
+
+      <aside class="panel inspector" aria-labelledby="inspector-heading">
+        <div class="panel-header"><h2 id="inspector-heading">检查器</h2></div>
+        <section class="inspector-section">
+          <div class="section-heading">
+            <h3 id="part-heading">部件变换</h3>
+            <button id="reset-transform" class="quiet-button" type="button">恢复</button>
+          </div>
+          <div id="transforms" class="field-grid"></div>
+          <label class="check-row"><input id="part-visible" type="checkbox" checked>显示部件</label>
+        </section>
+        <section class="inspector-section">
+          <div class="section-heading">
+            <h3>场景与动作</h3>
+            <button id="reset-options" class="quiet-button" type="button">恢复默认</button>
+          </div>
+          <div id="options" class="field-grid"></div>
+          <button id="compact" class="button compact" type="button">应用紧凑停留</button>
+        </section>
+      </aside>
+
+      <section class="panel timeline" aria-labelledby="timeline-heading">
+        <div class="panel-header"><h2 id="timeline-heading">帧时间轴</h2><span class="shortcut" id="shortcut">← / → 单帧　 Space 播放 / 暂停</span></div>
+        <div class="timeline-body">
+          <div id="clips" class="clip-list" role="group" aria-label="动作片段"></div>
+          <div class="transport">
+            <div class="transport-buttons">
+              <button id="prev-frame" class="button icon-button" type="button" aria-label="上一帧" title="上一帧">‹</button>
+              <button id="play" class="button icon-button play-button" type="button" aria-label="播放" title="播放 / 暂停"><i aria-hidden="true"></i></button>
+              <button id="next-frame" class="button icon-button" type="button" aria-label="下一帧" title="下一帧">›</button>
+            </div>
+            <label class="sr-only" for="seek">当前帧（从 0 计数）</label>
+            <input id="seek" class="seek" type="range" min="0" max="0" value="0" step="1">
+            <output id="frame-counter" class="frame-counter" for="seek">帧 0 / —</output>
+          </div>
+          <div class="ruler" id="ruler" aria-hidden="true"></div>
+          <dl class="diagnostics" id="diagnostics"></dl>
         </div>
       </section>
 
-      <aside class="inspector" aria-label="工程设置与导出">
-        <section class="panel inspector-panel" id="ikaros-settings">
-          <div class="inspector-header">
-            <div class="panel-title"><span class="sliders-icon" aria-hidden="true"></span><h2>动作参数</h2></div>
-            <button type="button" class="text-button" id="reset-motion">恢复默认</button>
+      <section class="panel output-panel" aria-labelledby="output-heading">
+        <div class="panel-header"><h2 id="output-heading">外闪导出</h2><span class="job-state" id="job-state" hidden></span></div>
+        <div class="panel-body output-body">
+          <p id="job-message" role="status">完成导出后可下载 BIN 和校验报告。</p>
+          <div id="export-results" hidden>
+            <div id="capacity" class="capacity" hidden>
+              <div class="section-heading"><label for="capacity-bar">16 MiB NOR · 可用素材区</label><span id="capacity-usage"></span></div>
+              <progress id="capacity-bar" max="16711680" value="0"></progress>
+            </div>
+            <dl class="diagnostics" id="output-metrics"></dl>
+            <div class="action-row">
+              <a id="package-link" class="button" download hidden>下载 BIN</a>
+              <a id="report-link" class="button" download hidden>下载报告</a>
+              <a id="firmware-link" class="quiet-button" download hidden>下载配套 HEX</a>
+            </div>
+            <p id="firmware-path" class="file-info" hidden></p>
+            <details id="write-guide" class="write-guide" hidden>
+              <summary>写入与 CRC32 校验命令</summary>
+              <p>将下载的 <code>pet.bin</code> 放到仓库根目录。先将目标板切到 72 MHz 准备固件，核对 JEDEC ID <code>C84018</code>，并准备覆盖目标区域的已验证备份 <code>nor-backup.bin</code>。命令从仓库根目录运行。</p>
+              <pre><code id="write-command"></code></pre>
+              <button id="copy-command" type="button" class="button">复制写入校验命令</button>
+              <p id="copy-status" class="feedback" role="status" hidden></p>
+            </details>
           </div>
-          <div id="motion-controls" class="motion-controls"></div>
-        </section>
-        <section class="panel inspector-panel" id="ikaros-assets">
-          <div class="inspector-header">
-            <div class="panel-title"><span class="image-icon" aria-hidden="true"></span><h2>部件素材</h2></div>
-            <button type="button" class="text-button" id="reset-parts" disabled>恢复原图</button>
-          </div>
-          <p class="panel-description">为任意部件替换透明 PNG。</p>
-          <div class="parts-grid" id="parts-grid"></div>
-          <button class="text-button example-link" id="apply-example-wing" type="button" hidden>试用示例翅膀 →</button>
-          <p class="input-error" id="parts-error" role="status" hidden></p>
-        </section>
-        <section class="panel inspector-panel" id="eyja-assets" hidden>
-          <div class="inspector-header">
-            <div class="panel-title"><span class="image-icon" aria-hidden="true"></span><h2>源序列</h2></div>
-            <button type="button" class="text-button" id="reset-zip" disabled>恢复示例</button>
-          </div>
-          <p class="panel-description" id="zip-description">将编号的透明 PNG 帧按动作放入 ZIP 根目录下的文件夹。</p>
-          <ul class="directory-list">
-            <li><code>idle/</code><span>待机 · 必需</span></li>
-            <li><code>walk/</code><span>行走 · 必需</span></li>
-            <li><code>gesture/</code><span>专属动作 · 可选</span></li>
-          </ul>
-          <button class="button upload-button" id="pick-zip" type="button" aria-describedby="zip-description"><span aria-hidden="true">＋</span> <span id="zip-label">导入序列 ZIP</span></button>
-          <input id="zip-input" type="file" accept=".zip,application/zip" hidden>
-          <p class="file-info" id="zip-name" hidden></p>
-          <p class="input-error" id="zip-error" role="status" hidden></p>
-          <a class="text-button example-link" id="example-zip" href="/samples/eyja.zip" download>下载示例 ZIP <span aria-hidden="true">↓</span></a>
-        </section>
-        <section class="panel inspector-panel output-panel" aria-labelledby="output-heading">
-          <div class="inspector-header">
-            <div class="panel-title"><span class="package-icon" aria-hidden="true"></span><h2 id="output-heading">外闪导出</h2></div>
-            <span class="job-state" id="job-state" hidden></span>
-          </div>
-          <p class="panel-description" id="job-message" role="status" aria-live="polite">生成后可下载外闪包和报告。</p>
-          <div class="output-metrics" id="output-metrics" hidden></div>
-          <div class="output-links" id="output-links" hidden>
-            <a class="button" id="package-link" download hidden>下载外闪包</a>
-            <a class="button" id="report-link" download hidden>下载报告</a>
-          </div>
-          <button class="text-button" id="retry-job" type="button" hidden>重试生成 →</button>
-        </section>
-      </aside>
+        </div>
+      </section>
     </div>
   </main>
 </body>
