@@ -20,10 +20,10 @@ const SLOTS = {
 const PRESET_SLOTS = { ikaros: Object.keys(SLOTS), eyja: ["background", "body"] };
 const TRANSFORM = { dx: 0, dy: 0, scale: 1, rotation: 0, visible: true };
 const TRANSFORM_FIELDS = [
-  ["dx", "水平偏移 / px", 0, -480, 480, "any"],
-  ["dy", "垂直偏移 / px", 0, -480, 480, "any"],
-  ["scale", "缩放 / ×", 1, .05, 5, "any"],
-  ["rotation", "旋转 / °", 0, -360, 360, "any"],
+  ["dx", "水平偏移 / px", 0, -480, 480, 1],
+  ["dy", "垂直偏移 / px", 0, -480, 480, 1],
+  ["scale", "缩放 / ×", 1, .05, 5, .01],
+  ["rotation", "旋转 / °", 0, -360, 360, 1],
 ];
 const OPTIONS = {
   ikaros: [
@@ -31,8 +31,8 @@ const OPTIONS = {
     ["stride", "步幅 / ×", 1, .75, 1.15, .01],
     ["wing", "扇翼幅度 / ×", 1, 0, 1.3, .01],
     ["wing_timing", "扇翼速度 / ×", 1, .7, 1.4, .01],
-    ["left_x", "左站位 / px", 89, 0, 239, "any"],
-    ["right_x", "右站位 / px", 137, 0, 239, "any"],
+    ["left_x", "左站位 / px", 89, 0, 239, 1],
+    ["right_x", "右站位 / px", 137, 0, 239, 1],
     ["left_dwell", "左端停留 / 帧", 61, 0, 960, 1],
     ["right_dwell", "右端停留 / 帧", 49, 0, 960, 1],
     ["turn_before", "转前停留 / 帧", 16, 0, 960, 1],
@@ -50,6 +50,7 @@ const OPTIONS = {
   ],
 };
 const COMPACT = { left_dwell: 8, right_dwell: 8, turn_before: 6, turn_after: 3 };
+const FRAME_COUNTS = new Set(["left_dwell", "right_dwell", "turn_before", "turn_after"]);
 const PHASES = {
   rest: "待机", idle: "待机", opening: "开场", start: "起步", walk: "行走",
   arrival: "到站", dwell: "端点停留", pre_turn: "转前停留", turn: "换向",
@@ -66,6 +67,7 @@ let active = newDraft("ikaros");
 let requestNumber = 0;
 let frameController;
 let renderTimer;
+let slidingFramePending = false;
 let opening;
 let playback;
 let drag;
@@ -144,13 +146,15 @@ function dirty(draft, contentChanged = true) {
   }
 }
 
-function edit(draft = active, delay = 75) {
+function edit(draft = active, delay = 75, sliding = false) {
   dirty(draft);
   if (draft !== active) return;
   stopPlayback();
   renderToolbar();
   renderOutput();
-  scheduleFrame(delay);
+  renderFacing();
+  if (sliding) scheduleSlidingFrame();
+  else scheduleFrame(delay);
 }
 
 function renderToolbar() {
@@ -323,31 +327,67 @@ function renderParts() {
 }
 
 function inputField(container, definition, onChange) {
-  const [key, name, , min, max, step, placeholder] = definition;
+  const [key, name, defaultValue, min, max, step, placeholder] = definition;
+  const continuous = min !== undefined && !FRAME_COUNTS.has(key);
+  const field = document.createElement("div");
+  field.className = "field";
   const label = document.createElement("label");
-  label.className = "field";
-  const text = document.createElement("span");
-  text.textContent = name;
   const input = document.createElement("input");
+  input.id = `${container.id}-${key}`;
   input.name = key;
   input.type = min === undefined ? "color" : "number";
+  label.htmlFor = input.id;
+  label.textContent = name;
   if (min !== undefined) {
     input.min = min;
     input.max = max;
-    input.step = step;
+    input.step = continuous ? "any" : step;
     input.placeholder = placeholder || "";
   }
-  input.addEventListener("change", () => {
+  field.append(label, input);
+
+  let slider;
+  if (continuous) {
+    slider = document.createElement("input");
+    slider.type = "range";
+    slider.min = min;
+    slider.max = max;
+    slider.step = step;
+    slider.dataset.paramSlider = key;
+    slider.setAttribute("aria-label", name + "滑块");
+    slider.addEventListener("input", () => {
+      input.value = slider.value;
+      onChange(key, slider.valueAsNumber, true);
+    });
+    field.append(slider);
+  }
+  const fieldValue = { input, slider };
+  const readInput = (event) => {
     if (!input.validity.valid) {
-      input.reportValidity();
+      if (event.type === "change") input.reportValidity();
       return;
     }
-    const value = input.type === "color" ? input.value : input.value === "" ? undefined : input.valueAsNumber;
+    const empty = input.value === "";
+    if (empty && event.type === "input") return;
+    const value = empty ? undefined : min === undefined ? input.value : input.valueAsNumber;
+    if (empty && defaultValue != null) input.value = defaultValue;
+    syncSlider(key, fieldValue, value ?? defaultValue);
     onChange(key, value);
-  });
-  label.append(text, input);
-  container.append(label);
-  return input;
+  };
+  if (continuous) input.addEventListener("input", readInput);
+  input.addEventListener("change", readInput);
+  container.append(field);
+  return fieldValue;
+}
+
+function syncSlider(key, { slider }, value, pose = active.pose) {
+  if (!slider) return;
+  if (value == null) {
+    if (key === "ground_y") value = pose?.ground_y;
+    else if (key === "travel" && pose?.stations) value = pose.stations[1] - pose.stations[0];
+    else if (key === "source_fps") value = FPS;
+  }
+  slider.value = value ?? "";
 }
 
 function renderInspector() {
@@ -355,9 +395,15 @@ function renderInspector() {
   $("part-heading").textContent = SLOTS[active.slot][0] + "变换";
   $("part-visible").checked = transform.visible;
   $("reset-transform").disabled = !active.project.transforms[active.slot];
-  for (const [key, input] of transformInputs) input.value = transform[key];
+  for (const [key, field] of transformInputs) {
+    field.input.value = transform[key];
+    syncSlider(key, field, transform[key]);
+  }
   for (const [key, , defaultValue] of OPTIONS[active.project.preset]) {
-    optionInputs.get(key).value = active.project.options[key] ?? defaultValue ?? "";
+    const field = optionInputs.get(key);
+    const value = active.project.options[key] ?? defaultValue;
+    field.input.value = value ?? "";
+    syncSlider(key, field, value);
   }
 }
 
@@ -365,24 +411,28 @@ function buildOptions() {
   const container = $("options");
   container.replaceChildren();
   optionInputs = new Map(OPTIONS[active.project.preset].map((definition) => [
-    definition[0], inputField(container, definition, (key, value) => {
-      if (value === undefined) delete active.project.options[key];
-      else active.project.options[key] = value;
-      renderInspector();
-      edit();
+    definition[0], inputField(container, definition, (key, value, sliding) => {
+      const options = active.project.options;
+      if ((options[key] ?? definition[2]) === (value ?? definition[2])) return;
+      if (value === undefined) delete options[key];
+      else options[key] = value;
+      edit(active, 75, sliding);
     }),
   ]));
   $("compact").hidden = active.project.preset !== "ikaros";
 }
 
 function inspectorValid() {
-  return [...transformInputs.values(), ...optionInputs.values()].every((input) => input.reportValidity());
+  return [...transformInputs.values(), ...optionInputs.values()].every(({ input }) => input.reportValidity());
 }
 
-function setTransform(changes) {
-  active.project.transforms[active.slot] = { ...transformFor(active), ...changes };
-  renderInspector();
-  edit();
+function setTransform(changes, syncInputs = true, sliding = false) {
+  const current = transformFor(active);
+  if (Object.entries(changes).every(([key, value]) => current[key] === value)) return;
+  active.project.transforms[active.slot] = { ...current, ...changes };
+  if (syncInputs) renderInspector();
+  else $("reset-transform").disabled = false;
+  edit(active, 75, sliding);
 }
 
 function readData(blob) {
@@ -438,11 +488,28 @@ function cancelFrame() {
   frameController?.abort();
   frameController = null;
   clearTimeout(renderTimer);
+  renderTimer = null;
+  slidingFramePending = false;
 }
 
 function scheduleFrame(delay = 40) {
   cancelFrame();
-  if (active.mode === "live") renderTimer = setTimeout(renderFrame, delay);
+  if (active.mode === "live") {
+    renderTimer = setTimeout(() => {
+      renderTimer = null;
+      void renderFrame();
+    }, delay);
+  }
+}
+
+function scheduleSlidingFrame() {
+  if (active.mode !== "live") return;
+  slidingFramePending = true;
+  if (frameController || renderTimer != null) return;
+  renderTimer = setTimeout(() => {
+    renderTimer = null;
+    void renderFrame(true);
+  }, 75);
 }
 
 function decodeImage(source) {
@@ -452,15 +519,17 @@ function decodeImage(source) {
   return image.decode().then(() => image);
 }
 
-async function renderFrame() {
+async function renderFrame(whileSliding = false) {
   if (active.mode !== "live") return false;
+  slidingFramePending = false;
   const draft = active;
   const revision = draft.revision;
   const serial = ++requestNumber;
   const controller = new AbortController();
   frameController = controller;
   const signal = controller.signal;
-  const valid = () => requestNumber === serial && active === draft && draft.revision === revision && !signal.aborted;
+  const currentRevision = () => draft.revision === revision;
+  const valid = () => requestNumber === serial && active === draft && !signal.aborted && (whileSliding || currentRevision());
   const payload = { clip: draft.clip, frame: draft.frame, onion: overlay.onion && !playback };
   const cachedScene = draft.scene?.revision === revision ? draft.scene.id : null;
   if (!draft.image) note("media-note", "正在渲染实时画面…");
@@ -479,11 +548,18 @@ async function renderFrame() {
       decodeImage(result.image), decodeImage(result.previous), decodeImage(result.next),
     ]);
     if (!valid()) return false;
-    draft.scene = { id: result.scene_id, revision };
     draft.pose = result;
-    draft.clip = result.clip;
-    draft.frame = result.frame;
-    draft.clips = result.clips;
+    if (currentRevision()) {
+      draft.scene = { id: result.scene_id, revision };
+      draft.clip = result.clip;
+      draft.frame = result.frame;
+      draft.clips = result.clips;
+      for (const [key, , defaultValue] of OPTIONS[draft.project.preset]) {
+        if (defaultValue === null && draft.project.options[key] == null) {
+          syncSlider(key, optionInputs.get(key), null, result);
+        }
+      }
+    }
     draft.image = image;
     draft.previous = previous;
     draft.next = next;
@@ -494,14 +570,17 @@ async function renderFrame() {
     updateTimeline();
     return true;
   } catch (error) {
-    if (valid()) {
+    if (valid() && currentRevision()) {
       frameNote = message(error);
       note("media-note", draft.image ? "" : "实时画面暂不可用");
       note("preview-status", frameNote);
     }
     return false;
   } finally {
-    if (frameController === controller) frameController = null;
+    if (frameController === controller) {
+      frameController = null;
+      if (slidingFramePending) scheduleSlidingFrame();
+    }
   }
 }
 
@@ -649,7 +728,7 @@ function cursorPoint(event) {
 }
 
 function beginDrag(event) {
-  if (!event.isPrimary || event.button !== 0 || !overlay.pivots) return;
+  if (drag || !event.isPrimary || event.button !== 0 || !overlay.pivots) return;
   const [x, y] = cursorPoint(event);
   const hit = handlePoints().reverse().map((handle) => ({ ...handle, distance: Math.hypot(handle.x - x, handle.y - y) }))
     .sort((a, b) => a.distance - b.distance)[0];
@@ -658,12 +737,9 @@ function beginDrag(event) {
   stopPlayback();
   selectPart(hit.slot, true);
   const { dx, dy } = transformFor(active);
-  const parent = active.project.preset === "ikaros" && hit.slot === "ahoge" ? transformFor(active, "body") : TRANSFORM;
-  const angle = parent.rotation * Math.PI / 180;
-  // Ikaros compensates the facing flip when applying transforms before mirroring.
-  // Eyja places its translated foreground after mirroring. Both use screen-space offsets.
+  const facing = hit.slot === "background" ? 1 : active.pose.facing;
   drag = { pointer: event.pointerId, slot: hit.slot, origin: [x, y], start: [hit.x, hit.y],
-    position: [hit.x, hit.y], dx, dy, scale: parent.scale, cos: Math.cos(angle), sin: Math.sin(angle), changed: false };
+    position: [hit.x, hit.y], dx, dy, facing, changed: false };
   canvas.setPointerCapture(event.pointerId);
   canvas.classList.add("dragging");
 }
@@ -671,13 +747,15 @@ function beginDrag(event) {
 function dragPart(event) {
   if (drag?.pointer !== event.pointerId) return;
   const [x, y] = cursorPoint(event);
-  const sx = x - drag.origin[0];
-  const sy = y - drag.origin[1];
-  const dx = Math.max(-480, Math.min(480, Math.round(drag.dx + (sx * drag.cos + sy * drag.sin) / drag.scale)));
-  const dy = Math.max(-480, Math.min(480, Math.round(drag.dy + (-sx * drag.sin + sy * drag.cos) / drag.scale)));
+  const { dx: startX, dy: startY, facing } = drag;
+  // The ahoge's offset is applied after its pivot follows the body transform.
+  const localX = (x - drag.origin[0]) * facing;
+  const localY = y - drag.origin[1];
+  const dx = Math.max(-480, Math.min(480, startX + Math.round(localX)));
+  const dy = Math.max(-480, Math.min(480, startY + Math.round(localY)));
   const current = transformFor(active);
   if (dx === current.dx && dy === current.dy) return;
-  drag.position = [drag.start[0] + sx, drag.start[1] + sy];
+  drag.position = [drag.start[0] + (dx - startX) * facing, drag.start[1] + dy - startY];
   drag.changed = true;
   setTransform({ dx, dy });
   paintGuides();
@@ -693,22 +771,41 @@ function endDrag(pointer) {
   else paintGuides();
 }
 
+function oppositeClip(pose) {
+  const id = pose.clip < 8 ? pose.clip + 8 : pose.clip - 8;
+  return active.clips.find((clip) => clip.id === id);
+}
+
 function renderFacing() {
   const pose = active.pose;
+  const mirror = pose && active.scene?.revision === active.revision && oppositeClip(pose);
   for (const button of all("[data-facing]")) {
     const facing = button.dataset.facing === "left" ? -1 : 1;
     buttonState(button, pose?.facing === facing);
-    const equivalent = pose?.clip < 8 ? pose.clip + 8 : pose?.clip - 8;
-    button.disabled = !pose || (pose.facing !== facing && !active.clips.some(({ id }) => id === equivalent));
+    button.disabled = !pose || (pose.facing !== facing && !mirror);
   }
 }
 
 function chooseFacing(facing) {
   const pose = active.pose;
-  if (!pose || facing === pose.facing) return;
-  const mirror = pose.clip < 8 ? pose.clip + 8 : pose.clip - 8;
-  if (!active.clips.some(({ id }) => id === mirror)) return;
-  chooseFrame(pose.frame, mirror);
+  if (!pose || facing === pose.facing || active.scene?.revision !== active.revision) return;
+  const mirror = oppositeClip(pose);
+  if (!mirror) return;
+  let frame = pose.frame;
+  if (pose.clip % 8 === 1) {
+    const initialFacing = pose.clip < 8 ? 1 : -1;
+    if (pose.facing !== initialFacing || pose.phase === "pre_turn") {
+      // Both directions share the turn holds, so align these frames from the clip end.
+      frame = mirror.frames - (pose.frames - frame);
+    } else {
+      const { preset, options } = active.project;
+      const defaultHold = OPTIONS[preset].find(([key]) => key === "turn_after")[2];
+      const hold = options.turn_after ?? defaultHold;
+      const turnedFrames = preset === "ikaros" ? Math.max(1, hold) : 1 + hold;
+      frame = Math.min(frame, mirror.frames - turnedFrames - 1);
+    }
+  }
+  chooseFrame(frame, mirror.id);
 }
 
 
@@ -1055,8 +1152,10 @@ async function generate() {
 
 
 for (const definition of TRANSFORM_FIELDS) {
-  const input = inputField($("transforms"), definition, (key, value) => setTransform({ [key]: value ?? TRANSFORM[key] }));
-  transformInputs.set(definition[0], input);
+  const field = inputField($("transforms"), definition, (key, value, sliding) => {
+    setTransform({ [key]: value ?? TRANSFORM[key] }, false, sliding);
+  });
+  transformInputs.set(definition[0], field);
 }
 
 $("project-name").addEventListener("input", (event) => {

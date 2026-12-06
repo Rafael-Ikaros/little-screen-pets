@@ -311,22 +311,24 @@ class SequenceScene:
         if station:
             x, facing = SIDE - x, -facing
 
-        body_x = x + self._body.get("dx", 0)
+        body_x = x + facing * self._body.get("dx", 0)
         body_y = self._ground + self._body.get("dy", 0)
+        origin = self._origin
+        if action == "walk" and self._baked_travel:
+            progress = index / (len(self._members["walk"]) - 1)
+            origin += self._baked_travel * self._body_ratio * progress
+            if self._travel == round(self._baked_travel) and self._body_ratio == 1:
+                # Keep the original Eyja positions, including its baked easing.
+                body_x += facing * (self._baked_travel - self._travel) * progress
+
         image = self._backdrop.copy()
         if self._body.get("visible", True):
             sprite = self._sprite(action, index)
-            origin = self._origin
-            if action == "walk" and self._baked_travel:
-                progress = index / (len(self._members["walk"]) - 1)
-                origin += self._baked_travel * self._body_ratio * progress
-                if self._travel == round(self._baked_travel) and self._body_ratio == 1:
-                    # Keep the original Eyja positions, including its baked easing.
-                    body_x += facing * (self._baked_travel - self._travel) * progress
             if facing == -1:
                 sprite = ImageOps.mirror(sprite)
                 origin = sprite.width - origin
-            _place(image, sprite, (origin, self._foot_y), (body_x, body_y), self._body.get("rotation", 0))
+            _place(image, sprite, (origin, self._foot_y), (body_x, body_y),
+                   facing * self._body.get("rotation", 0))
 
         return np.array(image.convert("RGB")), {
             "x": x,
@@ -335,7 +337,7 @@ class SequenceScene:
             "feet": [],
             "support": None,
             "pivots": {
-                "body": [x + self._body.get("dx", 0), body_y],
+                "body": [body_x, body_y],
                 "background": [SIDE / 2 + self._bg.get("dx", 0), SIDE / 2 + self._bg.get("dy", 0)],
             },
             "max_slip_px": None,

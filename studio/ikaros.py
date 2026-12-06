@@ -31,6 +31,7 @@ _CROPS = {
     "wing": (1220, 156, 1760, 840),
 }
 _LEGS = ("far_leg", "near_leg")
+_HIP_X = (116., 126.)
 _AHOGE_ROOT = (407., 72.)
 _STATIONS = (89., 137.)
 _OPENING_REST = 30
@@ -112,10 +113,11 @@ def _split_body():
     return np.maximum(actor.body - hair, 0.), hair
 
 
-def _affine(pivot, transform, facing=1):
+def _affine(pivot, transform, x_sign=1):
+    # Screen axes within an unmirrored cel: +x is right, +rotation is clockwise.
     dx, dy, scale, rotation, _ = transform
-    mat = cv2.getRotationMatrix2D(pivot, -facing * rotation, scale)
-    mat[:, 2] += (facing * dx, dy)
+    mat = cv2.getRotationMatrix2D(pivot, -x_sign * rotation, scale)
+    mat[:, 2] += (x_sign * dx, dy)
     return mat
 
 
@@ -231,19 +233,18 @@ class _Rig(Actor):
         self.transforms = transforms
         self.stride_scale = stride_scale
         self.wing_strength = wing
-        self.facing = facing
         self.foreground_edits = foreground_edits
         self.offset = ((center - 120.) * facing, FLOOR_OFFSET)
 
-    def _place(self, art, slot, pivot, parent=None):
+    def _place(self, art, slot, pivot, parent=None, *, x_sign=1):
         edit = self.transforms[slot]
         if not edit[4]:
             return np.zeros_like(art)
         if self.foreground_edits:
             if parent is None:
-                mat = _affine(pivot, edit, self.facing)
+                mat = _affine(pivot, edit, x_sign)
             else:
-                child = _affine(_point(parent, pivot), edit, self.facing)
+                child = _affine(_point(parent, pivot), edit)
                 mat = child[:, :2] @ parent
                 mat[:, 2] += child[:, 2]
             mat[:, 2] += self.offset
@@ -261,26 +262,29 @@ class _Rig(Actor):
             left = top = 0
         x = (self.x - 120.) / .168 + (375. - left)
         y = (self.y - 169.5 - drop) / sy + (800. - top)
-        hair = cv2.remap(self.hair, x, y, cv2.INTER_LINEAR)
-        body_mat = _affine(pivot, self.transforms["body"], self.facing)
+        hair = cv2.remap(self.hair, x.astype(np.float32, copy=False),
+                         y.astype(np.float32, copy=False), cv2.INTER_LINEAR)
+        body_mat = _affine(pivot, self.transforms["body"])
         return _over(self._place(hair, "ahoge", root, parent=body_mat), body)
 
     def _feather(self, point, scale, amount, spread, facing=1):
-        layer = super()._feather(point, scale, amount * self.wing_strength, spread, facing)
-        return self._place(layer, "wing", point)
+        # The source stroke can be a NumPy float64 scalar, which would
+        # promote the source actor's float32 remap grids under NumPy 2.
+        layer = super()._feather(point, scale, float(amount * self.wing_strength), spread, facing)
+        return self._place(layer, "wing", point, x_sign=facing)
 
     def _foot(self, index, phase, strength, pelvis_y):
         if self.stride_scale == 1. or not strength:
             layer, contact = super()._foot(index, phase, strength, pelvis_y)
         else:
             layer, contact = self._stride_foot(index, phase, strength, pelvis_y)
-        pivot = ((116., 126.)[index], pelvis_y)
+        pivot = (_HIP_X[index], pelvis_y)
         return self._place(layer, _LEGS[index], pivot), contact
 
     def _stride_foot(self, index, phase, strength, pelvis_y):
         # Use the source two-link IK with a scaled horizontal sole trajectory.
         # The sole target enters before skinning, so no second warp is needed.
-        hip_x = (116., 126.)[index]
+        hip_x = _HIP_X[index]
         sole_x, sole_y, push = _sole(index, phase, strength, self.stride_scale)
         ankle_x = sole_x - 4.2
         ankle_y = sole_y - 8.0 - push
@@ -414,12 +418,13 @@ class _Ikaros:
         for i, slot in enumerate(_LEGS):
             if native is None:
                 local = _sole(i, phase, strength, self.stride_scale)[:2]
-                foot = self._to_screen(local, x, facing)
             else:
                 fx, fy = native[i]
-                foot = fx + (x - 120.), fy + FLOOR_OFFSET
-            hip = self._to_screen(((116., 126.)[i], pelvis_y), x, facing)
-            feet.append(_point(_affine(hip, self.transforms[slot]), foot))
+                # Actor.render already mirrors its native contacts.
+                local = (fx if facing == 1 else SIZE - 1 - fx, fy)
+            hip = (_HIP_X[i], pelvis_y)
+            foot = _point(_affine(hip, self.transforms[slot]), local)
+            feet.append(self._to_screen(foot, x, facing))
         return feet
 
     def _measure_slip(self, node):
@@ -451,17 +456,20 @@ class _Ikaros:
             pixels = scene(self.back, rgba, x, native)
 
         drop = _drop(phase, strength)
-        body = self._to_screen((120., 169.5 + drop), x, facing)
+        body = (120., 169.5 + drop)
         _, hair_root = _body_geometry(drop, breath)
-        hair = _point(_affine(body, self.transforms["body"]), self._to_screen(hair_root, x, facing))
-        pivots = {
-            "background": (120., 120.), "body": body, "ahoge": hair,
-            "far_leg": self._to_screen((116., 164. + drop), x, facing),
-            "near_leg": self._to_screen((126., 164. + drop), x, facing),
-            "wing": self._to_screen((103., 115. + drop), x, facing),
+        hair = _point(_affine(body, self.transforms["body"]), hair_root)
+        background_pivot = (120., 120.)
+        local_pivots = {
+            "body": body, "ahoge": hair,
+            **{slot: (hip_x, 164. + drop) for slot, hip_x in zip(_LEGS, _HIP_X)},
+            "wing": (103., 115. + drop),
         }
-        pivots = {slot: [px + self.transforms[slot][0], py + self.transforms[slot][1]]
-                  for slot, (px, py) in pivots.items()}
+        pivots = {
+            "background": list(_point(_affine(background_pivot, self.transforms["background"]), background_pivot)),
+            **{slot: list(self._to_screen(_point(_affine(pivot, self.transforms[slot]), pivot), x, facing))
+               for slot, pivot in local_pivots.items()},
+        }
         node = clip_id // 8
         return np.ascontiguousarray(pixels[..., ::-1]), {
             "x": x, "ground_y": _GROUND, "stations": list(self.stations),
