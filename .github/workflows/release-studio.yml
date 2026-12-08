@@ -97,7 +97,9 @@ jobs:
 
           下载 \`$STUDIO_ZIP\`（$BUILT_SIZE 字节，压缩后大小）。完整解压到可写目录，再双击 \`Start Studio.cmd\`。Python 已随包附带，工坊会在默认浏览器打开。
 
-          内置自制奶油兔演示，可直接编辑、预览和导出，也可以导入自己的透明 PNG 序列。发行包不包含私有角色素材。
+          - **PNG 桌宠（v3）**：内置自制奶油兔演示，可直接编辑、预览和导出，也可以导入自己的透明 PNG 序列。发行包不包含私有角色素材。
+          - **纯视频循环（v4）**：支持导入 MP4 / WebM / MOV 或 GIF / APNG / 动态 WebP / 编号 PNG 序列 ZIP，裁切并导出顺序循环 \`video.bin\`（1–60 FPS）与独立解码 WebM 预览。
+          - **通用播放器固件**：包内附带支持 v1–v4 的 \`firmware/images/patrol-128mhz.hex\` 与外闪写入工具。
 
           ZIP 的 SHA-256 为 \`$BUILT_SHA256\`，也可下载 \`$STUDIO_CHECKSUM\` 核对。
           EOF

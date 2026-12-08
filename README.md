@@ -4,9 +4,12 @@
 
 ## Windows 便携工坊
 
-从 [GitHub Releases](https://github.com/Rafael-Ikaros/little-screen-pets/releases) 下载 Windows x64 ZIP，完整解压后双击 `Start Studio.cmd`。运行环境随包附带。可以在浏览器里编辑内置演示或导入自己的透明 PNG 序列，查看 40 FPS 解码预览并下载 v3 外闪包。发行包使用自制演示素材。需要本地角色素材的开发工作流见 [工坊说明](studio/README.md)。
+从 [GitHub Releases](https://github.com/Rafael-Ikaros/little-screen-pets/releases) 下载 Windows x64 ZIP，完整解压后双击 `Start Studio.cmd`。运行环境随包附带，可在浏览器里使用以下两种模式（不包含私有角色素材）：
 
-当前源码还提供「纯视频循环」。可以把 MP4 或 GIF 裁成 240 × 240 的连续动画，导出 v4 `video.bin`，并按包内帧率预览。随源码构建的播放器能按包头选择视频循环或桌宠动作。[导入与导出方法](studio/README.md#纯视频循环)
+- **PNG 桌宠（v3）**：编辑内置自制奶油兔演示或导入自己的透明 PNG 序列，查看 40 FPS 解码预览并导出 `pet.bin`。需要本地角色素材的开发工作流见 [工坊说明](studio/README.md)。
+- **纯视频循环（v4）**：导入浏览器支持的 MP4 / WebM / MOV 或 GIF / APNG / 动态 WebP / PNG 序列 ZIP，按 1–60 FPS 裁切抽帧、调整调色板与循环方式，预览并导出 `video.bin`。[导入与导出方法](studio/README.md#纯视频循环) · [v4 二进制格式](docs/video-pack.md)
+
+随包附带通用 v1–v4 播放器固件 [patrol-128mhz.hex](firmware/images/patrol-128mhz.hex)，上电后按外闪包头自动切换桌宠动作或纯视频顺序循环。
 
 | 角色 | 上电后会做什么 | 原速预览 | 下载素材 |
 | --- | --- | --- | --- |
@@ -16,21 +19,23 @@
 
 ## 实板表现
 
-板型为 GD32E230C8、ST7789 SPI 屏、16 MiB GD25Q128E。三个发布版本均使用 **128 MHz 超频配置**，目标 40 FPS。以下是开发板上的记录，包含定时保持帧。
+板型为 GD32E230C8、ST7789 SPI 屏、16 MiB GD25Q128E。三个桌宠版本均使用 **128 MHz 超频配置**，目标 40 FPS；纯视频循环同样在 128 MHz 下按包内帧率（1–60 FPS）播放。以下是开发板上的实测记录，包含定时保持帧。
 
-| 角色 | 实测结果 |
+| 角色 / 模式 | 实测结果 |
 | --- | --- |
 | 纯烬艾雅法拉 | 连续 150 秒完成 5,999 帧，平均 39.99 FPS。慢走、两端换向及三种施法均零超时，最慢帧 16.675 ms。[完整记录](assets/eyja/patrol/device-test.json) |
 | 普瑞赛斯 | 连续 120.047 秒完成 4,785 帧，平均 39.86 FPS。覆盖两端各 5 次掉头、5 次坐下起身，零超时、零播放错误。最慢一帧读数和绘制耗时 11.086 ms。[完整记录](assets/priestess/base-style/device-test.json) |
 | 伊卡洛斯 | 约 65 秒覆盖全部 18 个动作，帧率中位数 40.00 FPS。最慢帧 25.193 ms，4 次超过 25 ms，零播放错误。[完整记录](assets/ikaros/quiet-wings/device-test.json) |
+| 纯视频循环（v4 · Bad Apple!!） | 目标 24 FPS（5,259 帧，6.84 MiB）。实板连续运行 880.84 秒共 21,064 帧，跨越 4 次首尾回环，墙钟平均 23.91 FPS，零超时、零错误，峰值绘制耗时 30.52 ms；软件复位含整包 CRC32 校验至首帧约 5.45 秒。 |
 
 ## 烧录
 
-每个角色需要两份文件。将上表所选角色的 **BIN 写入外置 NOR 的 `0x00010000`**，再把对应 **HEX 写入 GD32 片内 Flash**。切换角色会覆盖当前外闪素材。
+每个项目需要两份文件。将所选角色或视频的 **BIN 写入外置 NOR 的 `0x00010000`**，再把对应 **HEX 写入 GD32 片内 Flash**。切换素材会覆盖当前外闪数据。其中 `patrol-128mhz.hex` 现为通用 v1–v4 播放器。
 
 | 外闪素材 | 配套片内程序 |
 | --- | --- |
 | 纯烬艾雅法拉 | [patrol-128mhz.hex](firmware/images/patrol-128mhz.hex) |
+| 纯视频循环（`video.bin`） | [patrol-128mhz.hex](firmware/images/patrol-128mhz.hex) |
 | 普瑞赛斯（全身漫步） | [priestess-patrol-128mhz.hex](firmware/images/priestess-patrol-128mhz.hex) |
 | 伊卡洛斯 | [player-v2-128mhz.hex](firmware/images/player-v2-128mhz.hex) |
 
