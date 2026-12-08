@@ -11,11 +11,12 @@
 
 随包附带通用 v1–v4 播放器固件 [patrol-128mhz.hex](firmware/images/patrol-128mhz.hex)，上电后按外闪包头自动切换桌宠动作或纯视频顺序循环。
 
-| 角色 | 上电后会做什么 | 原速预览 | 下载素材 |
+| 角色 / 模式 | 上电后会做什么 | 原速预览 | 下载素材 |
 | --- | --- | --- | --- |
 | 纯烬艾雅法拉 | 在两个站位间走走停停，偶尔互动、坐卧或拿出法杖，随机施放三种技能 | [漫步与施法](assets/eyja/patrol/preview.webm) | [漫步与随机施法包](assets/eyja/patrol/patrol.bin) |
 | 伊卡洛斯 | 从 18 段动作中选择，包含轻悬浮和小幅舒展羽翼 | [随机动作](assets/ikaros/quiet-wings/random-demo.webm) · [动作总览](assets/ikaros/quiet-wings/all-18.png) | [小幅羽翼包](assets/ikaros/quiet-wings/ikaros-40-delta.bin) |
 | 普瑞赛斯 | 在甲板上走动，对视、读终端、点头、坐下和打盹随机轮换，偶尔出现突脸彩蛋 | [素材包解码预览](assets/priestess/base-style/board-preview.webm) | [全身漫步包](assets/priestess/base-style/patrol.bin) |
+| Bad Apple!!（纯视频 v4） | 24 FPS 连续顺序播放完整 219 秒黑白影绘（240 × 180 居中无音频） | [外闪解码预览](assets/bad-apple/preview.webm) | [v4 视频包](assets/bad-apple/video.bin) |
 
 ## 实板表现
 
@@ -26,7 +27,7 @@
 | 纯烬艾雅法拉 | 连续 150 秒完成 5,999 帧，平均 39.99 FPS。慢走、两端换向及三种施法均零超时，最慢帧 16.675 ms。[完整记录](assets/eyja/patrol/device-test.json) |
 | 普瑞赛斯 | 连续 120.047 秒完成 4,785 帧，平均 39.86 FPS。覆盖两端各 5 次掉头、5 次坐下起身，零超时、零播放错误。最慢一帧读数和绘制耗时 11.086 ms。[完整记录](assets/priestess/base-style/device-test.json) |
 | 伊卡洛斯 | 约 65 秒覆盖全部 18 个动作，帧率中位数 40.00 FPS。最慢帧 25.193 ms，4 次超过 25 ms，零播放错误。[完整记录](assets/ikaros/quiet-wings/device-test.json) |
-| 纯视频循环（v4 · Bad Apple!!） | 目标 24 FPS（5,259 帧，6.84 MiB）。实板连续运行 880.84 秒共 21,064 帧，跨越 4 次首尾回环，墙钟平均 23.91 FPS，零超时、零错误，峰值绘制耗时 30.52 ms；软件复位含整包 CRC32 校验至首帧约 5.45 秒。 |
+| 纯视频循环（v4 · Bad Apple!!） | 目标 24 FPS（5,259 帧，6.84 MiB）。实板连续运行 880.84 秒共 21,064 帧，跨越 4 次首尾回环，墙钟平均 23.91 FPS，零超时、零错误，峰值绘制耗时 30.52 ms；软件复位含整包 CRC32 校验至首帧约 5.45 秒。[完整记录](assets/bad-apple/device-test.json) |
 
 ## 烧录
 
@@ -56,8 +57,9 @@ python @tool write assets/eyja/patrol/patrol.bin --address 0x10000 --backup nor-
 - [firmware](firmware/) 包含播放器源码、Keil 工程和发布镜像。打开 [LittleScreenPets.uvprojx](firmware/LittleScreenPets.uvprojx) 的 `GD32E23x` 目标即可编译。已用 Keil MDK、Arm Compiler 6.24、GD32E23x DFP 1.0.2 和 ARM CMSIS 6.3.0 复现发布 HEX。工程的 RTE 元数据声明 CMSIS 5.8.0，本次构建的编译器包含路径解析到 CMSIS 6.3.0。
 - [assets/eyja/patrol](assets/eyja/patrol/) 包含漫步与随机施法版的骨骼、纹理、背景、预览和外闪包。[动作与重新打包说明](assets/eyja/patrol/README.md)
 - [assets/ikaros/quiet-wings](assets/ikaros/quiet-wings/) 包含伊卡洛斯最终版的外闪包、预览和实测记录。
+- [assets/bad-apple](assets/bad-apple/) 包含《Bad Apple!!》v4 视频包、从 BIN 解码的 24 FPS 预览、打包明细和实板四圈遥测记录。[说明与烧录](assets/bad-apple/README.md)
 - [tools](tools/) 包含外闪读写、艾雅法拉素材导出、差分打包和测速工具。
 
 ## 鸣谢
 
-小板工程源于 [GD32E230-LaoWang](https://github.com/Rafael-ban/GD32E230-LaoWang)，感谢 MXL8876 提供的原理图与底层实现。CMSIS 与 GD32 库保留各自的版权声明。纯烬艾雅法拉出自《明日方舟》，伊卡洛斯出自《天降之物》。这是爱好者制作的非官方桌宠，角色和原作美术归各自权利人所有。
+小板工程源于 [GD32E230-LaoWang](https://github.com/Rafael-ban/GD32E230-LaoWang)，感谢 MXL8876 提供的原理图与底层实现。CMSIS 与 GD32 库保留各自的版权声明。纯烬艾雅法拉出自《明日方舟》，伊卡洛斯出自《天降之物》，《Bad Apple!!》出自《东方Project》（黑白影绘 PV 为 あにら `sm8628149`）。这是爱好者制作的非官方桌宠与播放示例，角色和原作美术归各自权利人所有。

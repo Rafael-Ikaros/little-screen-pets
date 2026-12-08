@@ -1,0 +1,376 @@
+{
+  "kind": "bad_apple_v4_swd_telemetry_summary",
+  "status": "complete",
+  "measurement_status": "complete",
+  "measurement_error": null,
+  "evidence": {
+    "expected_accepted_samples": 873,
+    "logged_accepted_samples": 873,
+    "both_endpoints_in_log": true,
+    "monotonic_counters": true,
+    "truncated_final_jsonl_line": false,
+    "dropped_unstable_reads": 0
+  },
+  "core_clock_hz": 128000000,
+  "rcu_cfg0": "0x083C000A",
+  "core_clock_source": "Running firmware SystemCoreClock read over SWD, with raw RCU_CFG0 if captured",
+  "probe": {
+    "description": "jixin.pro CMSIS-DAP_CZ",
+    "cpuid": "0x411CD200",
+    "options": {
+      "target_override": "cortex_m",
+      "frequency": 300000,
+      "dap_protocol": "swd",
+      "connect_mode": "attach",
+      "auto_unlock": false,
+      "no_config": true,
+      "resume_on_disconnect": false,
+      "cache.enable_memory": false,
+      "cmsis_dap.limit_packets": true,
+      "reset.post_delay": 0.01
+    }
+  },
+  "nor": {
+    "jedec": "C84018",
+    "bytes": 6843182,
+    "payload_crc32": "B78771B9"
+  },
+  "package": {
+    "path": "assets/bad-apple/video.bin",
+    "sha256": "6c98a80e9f76c05533fa5a3d3f2cbfbe8fea4c8a6b10c178090980b0ab0a4df4",
+    "bytes": 6843182,
+    "payload_crc32": 3079107001,
+    "full_crc32": 4094649857,
+    "fps": 24,
+    "flags": 0,
+    "seamless": false,
+    "display_slots_per_loop": 5259,
+    "nominal_loop_seconds": 219.125,
+    "clips": [
+      {
+        "clip": 0,
+        "frames": 5259,
+        "duration_us_field": 219125000,
+        "frame_table_offset": 592
+      }
+    ]
+  },
+  "firmware": {
+    "path": "firmware/images/patrol-128mhz.hex",
+    "sha256": "227789cfae5cc3cde3ea305745d198a3018824219c3e98f5c44e6a57bf5fb228",
+    "read_only_signature_addresses": [
+      "0x08000414",
+      "0x08000E6A",
+      "0x08001394"
+    ]
+  },
+  "boot": {
+    "kind": "software_reset_to_first_drawn_video_frame",
+    "started_utc": "2026-12-08T09:25:41.376958+00:00",
+    "software_reset": "SYSRESETREQ",
+    "physical_power_cycled": false,
+    "swd_frequency_hz": 300000,
+    "package_sha256": "6c98a80e9f76c05533fa5a3d3f2cbfbe8fea4c8a6b10c178090980b0ab0a4df4",
+    "clock_hz": 128000000,
+    "sram_counter_address": "0x2000016c",
+    "reset_call_return_s": 0.03399879997596145,
+    "last_clear": {
+      "start_s": 5.431584499950986,
+      "end_s": 5.43609989999095,
+      "frames": 0,
+      "anchor_marker": 0
+    },
+    "first_drawn_frame_marker": {
+      "start_s": 5.4445336000062525,
+      "end_s": 5.448100199981127,
+      "frames": 1,
+      "anchor_marker": 3779785745
+    },
+    "first_timed_slot": {
+      "start_s": 5.4445336000062525,
+      "end_s": 5.448100199981127,
+      "frames": 1,
+      "anchor_marker": 3779785745
+    },
+    "first_frame_marker_bounds_s": [
+      5.431584499950986,
+      5.448100199981127
+    ],
+    "timed_slot_observed_upper_s": 5.448100199981127,
+    "transfer_errors_during_reset": 0,
+    "running_before": {
+      "frame_us": 29574,
+      "peak_frame_us": 30517,
+      "fps_x100": 2402,
+      "deadline_misses": 0,
+      "errors": 0,
+      "clip": 0,
+      "frame": 2789,
+      "status": 0,
+      "flash_id": 13123608,
+      "package_bytes": 6843182,
+      "payload_crc32": 3079107001,
+      "frames": 23825,
+      "startup_seed": 3779785745
+    },
+    "running_after": {
+      "frame_us": 7,
+      "peak_frame_us": 7,
+      "fps_x100": 0,
+      "deadline_misses": 0,
+      "errors": 0,
+      "clip": 0,
+      "frame": 5,
+      "status": 0,
+      "flash_id": 13123608,
+      "package_bytes": 6843182,
+      "payload_crc32": 3079107001,
+      "frames": 6,
+      "startup_seed": 3779785745
+    },
+    "basis": "Firmware sets startup_seed after drawing the anchor and enabling backlight. Bounds use host request/return times of SWD observations; they do not measure panel photons."
+  },
+  "frames_wall": {
+    "frames_start": 2362,
+    "frames_end": 23426,
+    "frames": 21064,
+    "wall_seconds": 880.8435000000172,
+    "fps_from_frames_wall": 23.91344205866262,
+    "firmware_fps_start": 24.0,
+    "firmware_fps_end": 24.0,
+    "deadline_misses_start": 0,
+    "deadline_misses_end": 0,
+    "observed_deadline_misses_delta": 0
+  },
+  "deadline_misses": 0,
+  "warmup": {
+    "requested_exclusion_seconds": 5.0,
+    "basis": "Whole capture starts at first accepted timed-slot sample; steady starts at the first accepted sample at or after the warmup cutoff, without interpolation",
+    "actual_steady_start_seconds": 6.04649999999674,
+    "steady_frames_wall": {
+      "frames_start": 2507,
+      "frames_end": 23426,
+      "frames": 20919,
+      "wall_seconds": 874.7970000000205,
+      "fps_from_frames_wall": 23.912976381948624,
+      "firmware_fps_start": 24.0,
+      "firmware_fps_end": 24.0,
+      "deadline_misses_start": 0,
+      "deadline_misses_end": 0,
+      "observed_deadline_misses_delta": 0
+    },
+    "steady_sample_count": 869
+  },
+  "loops": {
+    "observed_boundaries": [
+      {
+        "loop_index_from_boot": 1,
+        "before_mono": 313064.226,
+        "after_mono": 313064.2575,
+        "bracket_seconds": 0.03149999998277053,
+        "estimate_mono": 313064.2575,
+        "exact_tail_to_head_observed": true,
+        "before": {
+          "clip": 0,
+          "frame": 5258,
+          "frames": 5259,
+          "slot_in_loop": 5258,
+          "deadline_misses": 0
+        },
+        "after": {
+          "clip": 0,
+          "frame": 0,
+          "frames": 5259,
+          "slot_in_loop": 0,
+          "deadline_misses": 0
+        }
+      },
+      {
+        "loop_index_from_boot": 2,
+        "before_mono": 313284.179,
+        "after_mono": 313284.24199999997,
+        "bracket_seconds": 0.06299999996554106,
+        "estimate_mono": 313284.2105,
+        "exact_tail_to_head_observed": false,
+        "before": {
+          "clip": 0,
+          "frame": 5258,
+          "frames": 10518,
+          "slot_in_loop": 5258,
+          "deadline_misses": 0
+        },
+        "after": {
+          "clip": 0,
+          "frame": 1,
+          "frames": 10520,
+          "slot_in_loop": 1,
+          "deadline_misses": 0
+        }
+      },
+      {
+        "loop_index_from_boot": 3,
+        "before_mono": 313504.101,
+        "after_mono": 313504.1325,
+        "bracket_seconds": 0.03149999998277053,
+        "estimate_mono": 313504.1325,
+        "exact_tail_to_head_observed": true,
+        "before": {
+          "clip": 0,
+          "frame": 5258,
+          "frames": 15777,
+          "slot_in_loop": 5258,
+          "deadline_misses": 0
+        },
+        "after": {
+          "clip": 0,
+          "frame": 0,
+          "frames": 15777,
+          "slot_in_loop": 0,
+          "deadline_misses": 0
+        }
+      },
+      {
+        "loop_index_from_boot": 4,
+        "before_mono": 313724.02300000004,
+        "after_mono": 313724.0385,
+        "bracket_seconds": 0.015499999979510903,
+        "estimate_mono": 313724.0385,
+        "exact_tail_to_head_observed": true,
+        "before": {
+          "clip": 0,
+          "frame": 5258,
+          "frames": 21036,
+          "slot_in_loop": 5258,
+          "deadline_misses": 0
+        },
+        "after": {
+          "clip": 0,
+          "frame": 0,
+          "frames": 21036,
+          "slot_in_loop": 0,
+          "deadline_misses": 0
+        }
+      }
+    ],
+    "adjacent_boundary_intervals": [
+      {
+        "from": 1,
+        "to": 2,
+        "estimated_seconds": 219.9529999999795,
+        "elapsed_seconds_bounds": [
+          219.92149999999674,
+          220.01599999994505
+        ],
+        "estimated_fps": 23.90965342596141,
+        "sampled_deadline_misses_delta": 0
+      },
+      {
+        "from": 2,
+        "to": 3,
+        "estimated_seconds": 219.9220000000205,
+        "elapsed_seconds_bounds": [
+          219.85900000005495,
+          219.95350000000326
+        ],
+        "estimated_fps": 23.91302370840348,
+        "sampled_deadline_misses_delta": 0
+      },
+      {
+        "from": 3,
+        "to": 4,
+        "estimated_seconds": 219.90600000001723,
+        "elapsed_seconds_bounds": [
+          219.89050000003772,
+          219.9375
+        ],
+        "estimated_fps": 23.914763580800834,
+        "sampled_deadline_misses_delta": 0
+      }
+    ],
+    "basis": "Brackets are observed over SWD; elapsed loop time and FPS between boundaries are estimates"
+  },
+  "lifetime_peak_frame_us_observed_since_boot": 30517,
+  "frame_us_samples": {
+    "all": {
+      "sample_count": 873,
+      "min": 7,
+      "mean": 6731.3825887743415,
+      "max": 30418
+    },
+    "steady": {
+      "sample_count": 869,
+      "min": 7,
+      "mean": 6723.186421173763,
+      "max": 30418
+    },
+    "basis": "One value per accepted SWD sample; repeats and burst samples count individually. This is draw/hold time, not all-frame render latency."
+  },
+  "non_success_lower_bounds": null,
+  "screen": {
+    "confirmed": true,
+    "basis": "User observed the physical LCD while the board played this package; this is separate from the measured SWD frame rate.",
+    "user_reply": "实屏正常，播放流畅"
+  },
+  "boot_at_start_of_four_loop_observation": {
+    "mode": "attach",
+    "request_to_reset_call_return_seconds": null,
+    "first_observed_timed_slot_seconds_from_poll_origin": 0.007500000006984919,
+    "reset_confirmed_by_counter_regression": null,
+    "anchor_ready_marker_observed_seconds_from_poll_origin": 0.007500000006984919,
+    "last_not_started_seconds_from_poll_origin": null,
+    "first_observed_counter": 2362
+  },
+  "verified_images": {
+    "nor_readback": {
+      "nor": {
+        "jedec": "C84018",
+        "status": [
+          "00",
+          "02",
+          "20"
+        ],
+        "capacity": 16777216,
+        "spi_hz_nominal": 4500000
+      },
+      "start_address": 65536,
+      "video_bytes": 6843182,
+      "package_sha256": "6c98a80e9f76c05533fa5a3d3f2cbfbe8fea4c8a6b10c178090980b0ab0a4df4",
+      "expected_whole_crc32": "F40F6601",
+      "sector_bytes": 4096,
+      "compared_sectors": 1671,
+      "matching_sectors": 1671,
+      "mismatch_sector_ranges_half_open": [],
+      "all_match": true,
+      "method": "Entire sectors by on-target readback CRC32; final partial sector byte for byte"
+    },
+    "mcu_readback": {
+      "image": "firmware\\images\\patrol-128mhz.hex",
+      "hex_file_sha256": "227789cfae5cc3cde3ea305745d198a3018824219c3e98f5c44e6a57bf5fb228",
+      "bytes_compared": 26104,
+      "ranges": [
+        [
+          "0x8000000",
+          "0x80065f8"
+        ]
+      ],
+      "addressed_bytes_sha256": "eaee5c37f8dfc6a9c31288daeb11dfca04c436ff759bd123ac32e906a7b7c35b",
+      "matched_all_bytes": true
+    }
+  },
+  "source_verification": {
+    "title": "【東方】Bad Apple!! ＰＶ【影絵】",
+    "decoded_same_as_normalized_source": true,
+    "host_firmware_laps": 2,
+    "render_crc32": "4CE01EA4"
+  },
+  "earlier_incomplete_capture": {
+    "status": "failed",
+    "error": "TransferError: SWD/JTAG communication failure (No ACK); check USB cable, reduce debugger clock",
+    "end_cumulative_counter": 8182,
+    "frames_in_partial_window": 8130,
+    "included_in_four_loop_fps": false,
+    "scope": "Connection lost; subsequent attach started with a lower cumulative counter. Four-loop results come entirely from one new capture."
+  },
+  "swd_sample_method": "Thirteen scalar words, guarded by two reads of the cumulative frame counter. Clip and frame mapped to cumulative slots. Static graph arrays were not read in the four-loop capture.",
+  "physical_power_cycle_measured": false
+}
