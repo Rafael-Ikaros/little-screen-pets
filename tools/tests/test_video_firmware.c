@@ -1,17 +1,38 @@
 /* From the repo root:
- * clang -std=c11 -O2 -Wall -Wextra -Werror tools/tests/test_video_firmware.c -o test_video_firmware.exe
- * ./test_video_firmware.exe [v2/v3 BIN paths ...]
+ * Build with clang -std=c11 -O2 -Wall -Wextra -Werror.
+ * Pass optional EYJADLT1 BIN paths for entry and whole-package rendering checks.
+ * --two-clip-entry-only runs the dispatch regression in isolation.
  */
 #ifdef _MSC_VER
 #define _CRT_SECURE_NO_WARNINGS
 #endif
 #include <assert.h>
+#include <setjmp.h>
 #include <stdio.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 enum { ERROR, SUCCESS };
 #define SysTick_LOAD_RELOAD_Msk UINT32_C(0x00ffffff)
+#define SysTick_CTRL_ENABLE_Msk UINT32_C(1)
+#define SPI0 UINT32_C(0x40013000)
+
+static volatile struct {
+    uint32_t CTRL, LOAD, VAL;
+} host_systick;
+#define SysTick (&host_systick)
+
+static void RCU_Init(void);
+static void SystemCoreClockUpdate(void);
+static void systick_config(void);
+static void Hardware_SPI0_Init(void);
+static void spi_prescale_4(uint32_t spi);
+static void TFT_LCD_Init(void);
+static void TFT_LCD_LED(int on);
+static void flash_init(void);
+static void __WFI(void);
+static uint32_t graph_seed(void);
 static uint32_t SystemCoreClock = 128000000U;
 static uint32_t frame_tick(void);
 static int flash_read_id(uint32_t *id);
@@ -25,7 +46,10 @@ static int LCD_RunQueue(const uint16_t *pixels, uint16_t count);
 static int LCD_RunEnd(void);
 
 #define EYJA_DELTA_HOST_TEST
-#include "../../firmware/User/main/eyja_delta.c"
+#ifndef EYJA_DELTA_TEST_SOURCE
+#define EYJA_DELTA_TEST_SOURCE "../../firmware/User/main/eyja_delta.c"
+#endif
+#include EYJA_DELTA_TEST_SOURCE
 
 static uint8_t nor[FLASH_CAPACITY - EYJA_DELTA_FLASH_BASE];
 static uint16_t screen[HEIGHT][WIDTH];
@@ -34,10 +58,119 @@ static unsigned lcd_x, lcd_y, lcd_left, lcd_right, lcd_bottom;
 static unsigned full_draws, renders[2][5];
 static int lcd_open, nor_pending;
 
+enum { HOST_TICK_STEP = 4096 };
+#define HOST_GRAPH_SEED UINT32_C(0x12345678)
+typedef struct {
+    uint32_t clip, frame, tick, sequence_count, sequence_clip;
+    unsigned full_redraws, pixels;
+    uint16_t first, right;
+} TimedSlot;
+
+static TimedSlot *trace;
+static jmp_buf entry_exit;
+static unsigned trace_limit, trace_count, last_full_draws, last_writes, lcd_writes;
+static unsigned graph_seed_calls, hash_period;
+static int halted_in_wfi, entry_started;
+static uint32_t entry_crc, entry_lap_crc[2];
+
+static uint32_t crc_update(uint32_t crc, const uint8_t *bytes, size_t size);
+
+static void RCU_Init(void) {}
+static void SystemCoreClockUpdate(void) {}
+static void systick_config(void) {}
+static void Hardware_SPI0_Init(void) {}
+static void spi_prescale_4(uint32_t spi) { (void)spi; }
+static void TFT_LCD_Init(void) {}
+static void TFT_LCD_LED(int on) { (void)on; }
+static void flash_init(void) {}
+
+static void __WFI(void)
+{
+    assert(trace_limit != 0);
+    halted_in_wfi = 1;
+    longjmp(entry_exit, 1);
+}
+
+static uint32_t graph_seed(void)
+{
+    graph_seed_calls++;
+    return HOST_GRAPH_SEED;
+}
+
 static uint32_t frame_tick(void)
 {
-    simulated_ticks += 4096U;
-    return -simulated_ticks & SysTick_LOAD_RELOAD_Msk;
+    if (trace_limit != 0) {
+        assert(SysTick->CTRL == SysTick_CTRL_ENABLE_Msk && SysTick->LOAD == SysTick_LOAD_RELOAD_Msk);
+        if (!entry_started) {
+            /* Exclude the boot anchor from the first timed slot's draw count. */
+            assert(full_draws == 1 && lcd_writes == KEY_BYTES);
+            last_full_draws = full_draws;
+            last_writes = lcd_writes;
+            entry_started = 1;
+        }
+        /* The render and transfers have finished when the production frame counter advances. */
+        if (eyja_delta_stats.frames != trace_count) {
+            assert(eyja_delta_stats.frames == trace_count + 1 && !lcd_open && !nor_pending);
+            uint32_t sequence_count = eyja_delta_stats.sequence_count;
+            trace[trace_count++] = (TimedSlot){
+                .clip = eyja_delta_stats.clip, .frame = eyja_delta_stats.frame, .tick = simulated_ticks,
+                .sequence_count = sequence_count,
+                .sequence_clip = sequence_count == 0 ? UINT32_MAX :
+                                 eyja_delta_stats.sequence[(sequence_count - 1) % EYJA_DELTA_SEQUENCE_LENGTH],
+                .full_redraws = full_draws - last_full_draws, .pixels = lcd_writes - last_writes,
+                .first = screen[0][0], .right = screen[0][WIDTH - 1]
+            };
+            last_full_draws = full_draws;
+            last_writes = lcd_writes;
+            if (hash_period != 0) {
+                entry_crc = crc_update(entry_crc, (const uint8_t *)screen, sizeof(screen));
+                if (trace_count % hash_period == 0) {
+                    entry_lap_crc[trace_count / hash_period - 1] = entry_crc ^ UINT32_MAX;
+                    entry_crc = UINT32_MAX;
+                }
+            }
+            if (trace_count == trace_limit)
+                longjmp(entry_exit, 1);
+        }
+    }
+    simulated_ticks += HOST_TICK_STEP;
+    SysTick->VAL = -simulated_ticks & SysTick_LOAD_RELOAD_Msk;
+    return SysTick->VAL;
+}
+
+static int run_from_entry(const char *name, unsigned slots, unsigned hash_slots_per_lap)
+{
+    assert(slots != 0 && !lcd_open && !nor_pending);
+    free(trace);
+    trace = calloc(slots, sizeof(*trace));
+    if (trace == NULL) {
+        fprintf(stderr, "%s: cannot allocate trace for %u slots\n", name, slots);
+        return 0;
+    }
+    memset((void *)&eyja_delta_stats, 0, sizeof(eyja_delta_stats));
+    memset(screen, 0, sizeof(screen));
+    SysTick->CTRL = SysTick->LOAD = SysTick->VAL = 0;
+    graph_seed_calls = trace_count = simulated_ticks = full_draws = render_delay = 0;
+    lcd_writes = last_writes = last_full_draws = 0;
+    halted_in_wfi = entry_started = 0;
+    hash_period = hash_slots_per_lap;
+    assert(hash_period == 0 || slots == 2 * hash_period);
+    memset(entry_lap_crc, 0, sizeof(entry_lap_crc));
+    entry_crc = UINT32_MAX;
+    trace_limit = slots;
+    if (setjmp(entry_exit) == 0) {
+        EyjaDelta_Run();
+        assert(0 && "EyjaDelta_Run returned");
+    }
+    trace_limit = 0;
+    if (halted_in_wfi || trace_count != slots || eyja_delta_stats.errors != 0) {
+        fprintf(stderr, "%s: EyjaDelta_Run stopped with %s (status=%u, errors=%u, slots=%u/%u)\n",
+                name, eyja_delta_stats.status == EYJA_DELTA_BAD_PACKAGE ? "BAD_PACKAGE" : "firmware error",
+                eyja_delta_stats.status, eyja_delta_stats.errors, trace_count, slots);
+        return 0;
+    }
+    assert(eyja_delta_stats.status == EYJA_DELTA_OK);
+    return 1;
 }
 
 static int flash_read_id(uint32_t *id)
@@ -93,6 +226,7 @@ static int LCD_RunWait(void) { return SUCCESS; }
 static int LCD_RunQueue(const uint16_t *pixels, uint16_t count)
 {
     assert(lcd_open);
+    lcd_writes += count;
     while (count-- != 0U) {
         assert(lcd_y <= lcd_bottom);
         screen[lcd_y][lcd_x++] = *pixels++;
@@ -243,6 +377,50 @@ static void check_uniform(uint16_t color)
             assert(screen[y][x] == color);
 }
 
+/* Three passes exercise boot and two actual returns from the final slot. */
+static int check_video_entry(unsigned actions, unsigned flags)
+{
+    const uint32_t counts[] = {5, 2};
+    const uint16_t red = 0xf800, green = 0x07e0, blue = 0x001f;
+    const unsigned cycle_slots = actions == 1 ? 5 : 7;
+    const char *name = actions == 1 ? (flags ? "v4 one-clip seamless" : "v4 one-clip normal")
+                                    : (flags ? "v4 two-clip seamless" : "v4 two-clip normal");
+    init_pack(4, 24, flags, counts, actions);
+    add_key(0, 0, 1, 0, 0);
+    add_delta(0, 1, WIDTH - 1);
+    add_key(0, 3, 2, green, 1);
+    if (actions == 2) {
+        add_key(0, 4, 3, blue, 0);
+        add_key(1, 0, 3, 0, 1);
+    }
+    if (flags)
+        add_key(actions - 1, actions == 1 ? 4 : 1, 1, red, 0);
+    seal_pack();
+    if (!run_from_entry(name, cycle_slots * 3, 0))
+        return 0;
+    assert(!graph_seed_calls && eyja_delta_stats.sequence_count == 0);
+    assert(eyja_delta_stats.deadline_misses == 0);
+    for (unsigned pass = 0; pass < 3; pass++) {
+        unsigned redraw_first = pass != 0 && flags == 0;
+        unsigned last = cycle_slots - 1;
+        const uint16_t colors[] = {red, red, red, green, actions == 2 ? blue : flags ? red : green,
+                                   blue, flags ? red : blue};
+        const unsigned redraws[] = {redraw_first, 0, 0, 1, actions == 2 || flags, 1, flags != 0};
+        const TimedSlot *slots = &trace[pass * cycle_slots];
+        for (unsigned i = 0; i < cycle_slots; i++) {
+            assert(slots[i].clip == (i >= 5) && slots[i].frame == (i >= 5 ? i - 5 : i));
+            assert(slots[i].first == colors[i] && slots[i].right == (i == 1 || i == 2 ? 0 : colors[i]));
+            assert(slots[i].full_redraws == redraws[i]);
+            assert(slots[i].pixels == (redraws[i] ? KEY_BYTES : i == 1 ? 1U : 0U));
+        }
+        assert(slots[last].first == (flags ? red : actions == 1 ? green : blue));
+    }
+    printf("%s: %u slots, 2 wraps, clip 0 frame 0 redraws %u/%u/%u (first pass/after each wrap), full draws incl. boot %u\n",
+           name, trace_count, trace[0].full_redraws, trace[cycle_slots].full_redraws,
+           trace[2 * cycle_slots].full_redraws, full_draws);
+    return 1;
+}
+
 static void check_video_cycle(unsigned flags)
 {
     const uint32_t counts[] = {5, 2};
@@ -291,6 +469,21 @@ static void check_video_cycle(unsigned flags)
     assert(renders[1][1] == (flags ? 4U : 0U));
 }
 
+static void check_video_laps(const char *name, unsigned frames, int hash_pixels)
+{
+    assert(run_from_entry(name, 2 * frames, hash_pixels ? frames : 0));
+    assert(!graph_seed_calls && eyja_delta_stats.sequence_count == 0);
+    for (unsigned lap = 0; lap < 2; lap++) {
+        unsigned pos = lap * frames;
+        for (unsigned action = 0; action < clip_count; action++)
+            for (uint32_t frame = 0; frame < clips[action].frames; frame++, pos++)
+                assert(trace[pos].clip == action && trace[pos].frame == frame);
+        assert(pos == (lap + 1) * frames);
+    }
+    assert(trace[0].full_redraws == 0);
+    assert(trace[frames].full_redraws == ((video_flags & VIDEO_LOOP_SEAMLESS) == 0));
+}
+
 static void check_long_and_limits(void)
 {
     uint32_t counts[MAX_CLIP_COUNT];
@@ -321,6 +514,19 @@ static void check_long_and_limits(void)
     assert(eyja_delta_stats.frames == slots && eyja_delta_stats.deadline_misses == 0);
     assert(eyja_delta_stats.fps_x100 == 100);
     assert(clock.scheduled == ((start - slots * clock.tick_hz) & SysTick_LOAD_RELOAD_Msk));
+
+    check_video_laps("long v4 hold package", slots, 0);
+    assert(trace_count == 2 * slots && eyja_delta_stats.deadline_misses == 0);
+    for (unsigned lap = 0; lap < 2; lap++) {
+        const TimedSlot *first_clip = &trace[lap * slots];
+        assert(first_clip[1024].first == 0xf800 && first_clip[1024].right == 0xf800);
+        assert(first_clip[1024].pixels == 0);
+        assert(first_clip[4298].right == 0 && first_clip[4298].pixels == 1);
+        assert(first_clip[4299].first == 0 && first_clip[4299].full_redraws == 1);
+    }
+    printf("v4 long entry: first clip %u frames, two laps of %u slots (%u traced); order and late draws checked without pixel CRC\n",
+           counts[0], slots, trace_count);
+
     put32(clip_entry(0) + 12, 1);
     seal_pack();
     assert(load_package() == EYJA_DELTA_BAD_PACKAGE);
@@ -412,6 +618,100 @@ static void check_invalid(void)
     assert(load_package() == EYJA_DELTA_BAD_FRAME);
 }
 
+static void check_legacy_entry(const char *name, unsigned actions)
+{
+    /* Expected intro order. Twelve-clip packs end at 5, eighteen-clip packs at 17. */
+    static const unsigned expected_intro[] = {6, 7, 8, 9, 10, 11, 1, 2, 4, 3, 5, 12, 13, 14, 15, 16, 17};
+    assert(actions == 12 || actions == 18);
+    unsigned intro_slots = 0;
+    for (unsigned i = 1; i < actions; i++)
+        intro_slots += clips[i].frames - 1;
+    unsigned idle_slots = clips[0].frames - 1;
+    assert(run_from_entry(name, intro_slots + 2 * idle_slots + 1, 0));
+    assert(clip_count == actions && !graph_seed_calls && eyja_delta_stats.sequence_count == 0);
+    unsigned pos = 0;
+    for (unsigned i = 0; i < actions - 1; i++) {
+        unsigned action = expected_intro[i];
+        for (uint32_t frame = 1; frame < clips[action].frames; frame++, pos++)
+            assert(trace[pos].clip == action && trace[pos].frame == frame && !trace[pos].full_redraws);
+    }
+    assert(pos == intro_slots && trace[0].clip == 6 && trace[0].frame == 1);
+    do {
+        assert(trace_count - pos >= idle_slots);
+        for (unsigned i = 1; i <= idle_slots; i++, pos++)
+            assert(trace[pos].clip == 0 && trace[pos].frame == i);
+    } while (pos < trace_count && trace[pos].clip == 0);
+    assert(pos < trace_count && trace[pos].clip > 0 && trace[pos].clip < actions && trace[pos].frame == 1);
+    assert(trace[pos].clip != expected_intro[actions - 2]);
+    printf("%s: v%u entry clip %u frame %u, %u-clip intro, then idle and random clip %u\n",
+           name, package_version, trace[0].clip, trace[0].frame, actions, trace[pos].clip);
+}
+
+static void check_graph_entry(const char *name, unsigned slots)
+{
+    assert(run_from_entry(name, slots, 0));
+    assert(graph_seed_calls == 1 && eyja_delta_stats.startup_seed == HOST_GRAPH_SEED);
+    assert(trace[0].sequence_count == 1 && trace[0].frame == 1 && trace[0].clip <= 1);
+    for (unsigned i = 0; i < slots; i++) {
+        const TimedSlot *slot = &trace[i];
+        assert(slot->clip == slot->sequence_clip && slot->clip < clip_count);
+        assert(slot->frame > 0 && slot->frame < clips[slot->clip].frames);
+        if (i == 0)
+            continue;
+        const TimedSlot *previous = &trace[i - 1];
+        if (slot->sequence_count == previous->sequence_count) {
+            assert(slot->clip == previous->clip && slot->frame == previous->frame + 1);
+        } else {
+            assert(slot->sequence_count == previous->sequence_count + 1 && slot->frame == 1);
+            assert(previous->frame == clips[previous->clip].frames - 1);
+        }
+    }
+    assert(eyja_delta_stats.sequence_count >= 2);
+    printf("%s: v3 graph entry seed 0x%08x, sequence[0]=%u, %u clips started, %u slots checked\n",
+           name, (unsigned)eyja_delta_stats.startup_seed, trace[0].sequence_clip,
+           eyja_delta_stats.sequence_count, trace_count);
+}
+
+static void check_v2(unsigned actions)
+{
+    uint32_t counts[MAX_CLIP_COUNT];
+    for (unsigned i = 0; i < actions; i++)
+        counts[i] = i == 0 ? 4 * TIMED_FPS + 1 : 2;
+    init_pack(2, TIMED_FPS, 0, counts, actions);
+    add_key(0, 0, 1, 0, 0);
+    uint32_t anchor = read_u32(nor + frame_entry(0, 0));
+    for (unsigned i = 0; i < actions; i++) {
+        put32(clip_entry(i) + 12, (counts[i] - 1U) * 25000U);
+        set_frame(i, 0, anchor, KEY_FLAG | KEY_BYTES);
+    }
+    put32(clip_entry(6) + 12, 31250);
+    seal_pack();
+    assert(load_package() == EYJA_DELTA_OK);
+    check_legacy_entry("synthetic", actions);
+
+    uint32_t ticks = trace[1].tick - trace[0].tick;
+    const uint32_t expected = 31250U * (SystemCoreClock / 8U / 1000000U);
+    assert(ticks + HOST_TICK_STEP >= expected && ticks <= expected + HOST_TICK_STEP);
+    printf("v2 two-frame clip 6: unsigned frames-1 divisor 1, period %u ticks (%u observed, step %u)\n",
+           expected, ticks, HOST_TICK_STEP);
+}
+
+static void check_v3(void)
+{
+    uint32_t counts[GRAPH_CLIP_COUNT];
+    for (unsigned i = 0; i < GRAPH_CLIP_COUNT; i++)
+        counts[i] = 2;
+    init_pack(GRAPH_VERSION, TIMED_FPS, 0, counts, GRAPH_CLIP_COUNT);
+    add_key(0, 0, 1, 0, 0);
+    uint32_t anchor = read_u32(nor + frame_entry(0, 0));
+    for (unsigned i = 0; i < GRAPH_CLIP_COUNT; i++) {
+        put32(clip_entry(i) + 12, GRAPH_PERIOD_US);
+        set_frame(i, 0, anchor, KEY_FLAG | KEY_BYTES);
+    }
+    seal_pack();
+    check_graph_entry("synthetic", 8);
+}
+
 static void check_v1(void)
 {
     uint32_t counts[LEGACY_CLIP_COUNT];
@@ -434,6 +734,7 @@ static void check_v1(void)
     clock.last_sample = clock.scheduled = frame_tick();
     assert(play_clip(0, &clock) == EYJA_DELTA_OK && eyja_delta_stats.frames == 120);
     puts("v1 synthetic: bitmap delta and 120 timed frames");
+    check_legacy_entry("synthetic", 12);
 }
 
 static void check_real_pack(const char *path)
@@ -461,19 +762,45 @@ static void check_real_pack(const char *path)
         }
     }
     printf("v%u: %s (%u bytes, %u clips, %u frames)\n", package_version, path, used, active, frames);
-    if (package_version == VIDEO_VERSION)
-        printf("RGB565 frame stream CRC32: %08x\n", (unsigned)(display_crc ^ UINT32_MAX));
+    if (package_version == VIDEO_VERSION) {
+        uint32_t want_crc = display_crc ^ UINT32_MAX;
+        printf("RGB565 frame stream CRC32: %08x\n", (unsigned)want_crc);
+        check_video_laps(path, frames, 1);
+        assert(entry_lap_crc[0] == want_crc && entry_lap_crc[1] == want_crc);
+        printf("v4 real entry (%s): two laps of %u slots, RGB565 CRC32 %08x/%08x, clip 0 frame 0 redraws %u/%u\n",
+               video_flags & VIDEO_LOOP_SEAMLESS ? "seamless" : "normal", frames, (unsigned)entry_lap_crc[0], (unsigned)entry_lap_crc[1],
+               trace[0].full_redraws, trace[frames].full_redraws);
+    } else if (package_version == GRAPH_VERSION) {
+        check_graph_entry(path, GRAPH_MAX_FRAMES + 1);
+    } else {
+        assert(package_version == 1 || package_version == 2);
+        check_legacy_entry(path, clip_count);
+    }
 }
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "--two-clip-entry-only") == 0) {
+        int passed = check_video_entry(2, 0);
+        free(trace);
+        return !passed;
+    }
+    if (!check_video_entry(1, 0) || !check_video_entry(1, VIDEO_LOOP_SEAMLESS) ||
+        !check_video_entry(2, 0) || !check_video_entry(2, VIDEO_LOOP_SEAMLESS)) {
+        free(trace);
+        return 1;
+    }
     check_video_cycle(0);
     check_video_cycle(VIDEO_LOOP_SEAMLESS);
     check_long_and_limits();
     check_invalid();
     puts("v4: parser, CRC, decode, bounds, timing, multi-clip loops, 4300 frames");
     check_v1();
+    check_v2(12);
+    check_v2(18);
+    check_v3();
     for (int i = 1; i < argc; i++)
         check_real_pack(argv[i]);
+    free(trace);
     return 0;
 }

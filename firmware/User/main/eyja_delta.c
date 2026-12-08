@@ -940,7 +940,6 @@ static EyjaDeltaStatus play_video_cycle(FrameClock *clock, FramePeriod *periods,
     return EYJA_DELTA_OK;
 }
 
-#ifndef EYJA_DELTA_HOST_TEST
 static EyjaDeltaStatus play_video(FrameClock *clock)
 {
     FramePeriod periods;
@@ -999,6 +998,7 @@ static unsigned next_action(uint32_t *state, unsigned previous)
 }
 
 /* Mix IRC40K phase and jitter against the CPU-derived SysTick. */
+#ifndef EYJA_DELTA_HOST_TEST
 static uint32_t graph_seed(void)
 {
     uint32_t seed = SysTick->VAL ^ UINT32_C(0xE14AF411);
@@ -1050,6 +1050,7 @@ static uint32_t graph_seed(void)
     eyja_delta_stats.seed_samples = samples;
     return seed != 0U ? seed : UINT32_C(0xE14AF411);
 }
+#endif
 
 #ifdef PRIESTESS_PATROL
 static unsigned priestess_egg_delay(uint32_t *random)
@@ -1219,7 +1220,9 @@ void EyjaDelta_Run(void)
         eyja_delta_stats.startup_seed = random;
         clock.scheduled = clock.last_sample = SysTick->VAL;
 
-        if (package_version == GRAPH_VERSION) {
+        if (package_version == VIDEO_VERSION) {
+            result = play_video(&clock);
+        } else if (package_version == GRAPH_VERSION) {
             result = play_graph(&clock, &random);
         } else {
             unsigned intro_count = clip_count - 1U;
@@ -1244,4 +1247,3 @@ void EyjaDelta_Run(void)
         __WFI();
     }
 }
-#endif
