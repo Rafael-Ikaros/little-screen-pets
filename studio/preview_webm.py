@@ -1,4 +1,4 @@
-"""Stream RGB frames as independent VP8 keyframes in a seekable 40 FPS WebM."""
+"""Stream RGB frames as independent VP8 keyframes in a seekable WebM."""
 
 from io import BytesIO
 import struct
@@ -10,9 +10,8 @@ _INFO = 0x1549A966
 _TRACKS = 0x1654AE6B
 _CLUSTER = 0x1F43B675
 _CUES = 0x1C53BB6B
-_FRAME_MS = 25
-_TIMESTAMP_SCALE = 1_000_000
-_FRAMES_PER_CLUSTER = 40
+_NANOSECONDS_PER_SECOND = 1_000_000_000
+_MAX_BLOCK_OFFSET = 32_767
 
 
 def _uint_bytes(value, width=0):
@@ -54,21 +53,21 @@ def _seek_head(info, tracks, cues):
     ))
 
 
-def _segment_info(duration_ms):
+def _segment_info(timestamp_scale, duration):
     return _element(_INFO,
-                    _uint(0x2AD7B1, _TIMESTAMP_SCALE)
-                    + _element(0x4489, struct.pack(">d", duration_ms))
+                    _uint(0x2AD7B1, timestamp_scale)
+                    + _element(0x4489, struct.pack(">d", duration))
                     + _element(0x4D80, b"Little Screen Pets")
                     + _element(0x5741, b"Little Screen Pets"))
 
 
-def _video_track(width, height):
+def _video_track(width, height, duration_ns):
     return _element(_TRACKS, _element(0xAE,
                     _uint(0xD7, 1)  # TrackNumber
                     + _uint(0x73C5, 1)  # TrackUID
                     + _uint(0x83, 1)  # TrackType (video)
                     + _uint(0x9C, 0)  # FlagLacing
-                    + _uint(0x23E383, _FRAME_MS * _TIMESTAMP_SCALE)  # DefaultDuration in ns
+                    + _uint(0x23E383, duration_ns)  # DefaultDuration in ns
                     + _element(0x86, b"V_VP8")
                     + _element(0xE0, _uint(0xB0, width) + _uint(0xBA, height))))
 
@@ -100,8 +99,16 @@ def _vp8_payload(rgb, size):
     raise ValueError("WebP 帧缺少完整的 VP8 数据")
 
 
-def write_vp8_webm(stream, frames, size):
+def write_vp8_webm(stream, frames, size, fps=40):
     """Write to a seekable binary stream, keeping only one frame and the cue index in memory."""
+    if type(fps) is not int or not 1 <= fps <= 60:
+        raise ValueError("WebM 预览帧率必须是 1 到 60 之间的整数")
+
+    # Keep the legacy 40 FPS timebase. Other rates use microsecond ticks to keep
+    # fractional frame intervals precise even when a clip runs for several minutes.
+    timestamp_scale = 1_000_000 if fps == 40 else 1_000
+    ticks_per_second = _NANOSECONDS_PER_SECOND // timestamp_scale
+    frame_duration_ns = (_NANOSECONDS_PER_SECOND + fps // 2) // fps
     stream.write(_element(0x1A45DFA3,
                           _uint(0x4286, 1) + _uint(0x42F7, 1)
                           + _uint(0x42F2, 4) + _uint(0x42F3, 8)
@@ -111,24 +118,28 @@ def write_vp8_webm(stream, frames, size):
     segment_start = stream.tell()
     stream.write(_seek_head(0, 0, 0))
     info_position = stream.tell()
-    stream.write(_segment_info(0))
+    stream.write(_segment_info(timestamp_scale, 0))
     tracks_position = stream.tell()
-    stream.write(_video_track(*size))
+    stream.write(_video_track(*size, frame_duration_ns))
 
     cues = []
     cluster_size = None
+    cluster_timestamp = 0
     count = 0
     for count, rgb in enumerate(frames, 1):
-        frame_in_cluster = (count - 1) % _FRAMES_PER_CLUSTER
-        if frame_in_cluster == 0:
+        # Round the absolute timestamp so there is no cumulative rounding error.
+        timestamp = ((count - 1) * ticks_per_second + fps // 2) // fps
+        offset = timestamp - cluster_timestamp
+        if cluster_size is None or offset >= ticks_per_second or offset > _MAX_BLOCK_OFFSET:
             if cluster_size is not None:
                 _finish_master(stream, cluster_size)
-            timestamp = (count - 1) * _FRAME_MS
             cues.append(_cue(timestamp, stream.tell() - segment_start))
             cluster_size = _start_master(stream, _CLUSTER)
+            cluster_timestamp = timestamp
             stream.write(_uint(0xE7, timestamp))
+            offset = 0
         # SimpleBlock: track 1, signed timestamp relative to the cluster, keyframe flag.
-        block_header = struct.pack(">BhB", 0x81, frame_in_cluster * _FRAME_MS, 0x80)
+        block_header = struct.pack(">BhB", 0x81, offset, 0x80)
         stream.write(_element(0xA3, block_header + _vp8_payload(rgb, size)))
     if cluster_size is None:
         raise ValueError("WebM 预览没有可编码的帧")
@@ -142,5 +153,5 @@ def write_vp8_webm(stream, frames, size):
     stream.seek(segment_start)
     stream.write(_seek_head(info_position - segment_start, tracks_position - segment_start,
                             cues_position - segment_start))
-    stream.write(_segment_info(count * _FRAME_MS))
+    stream.write(_segment_info(timestamp_scale, count * ticks_per_second / fps))
     stream.seek(end)

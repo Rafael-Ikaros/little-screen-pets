@@ -62,6 +62,39 @@ class Project(BaseModel):
         return self
 
 
+class VideoOptions(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    fps: int = Field(24, ge=1, le=60)
+    fit: Literal["cover", "contain"] = "cover"
+    dx: float = Field(0, ge=-480, le=480)
+    dy: float = Field(0, ge=-480, le=480)
+    scale: float = Field(1, ge=.05, le=5)
+    background: str = Field("#000000", pattern=r"^#[a-fA-F0-9]{6}$")
+    start_sec: float = Field(0, ge=0)
+    end_sec: float | None = Field(None, gt=0)
+    palette_mode: Literal["adaptive", "global"] = "adaptive"
+    delta_threshold: int = Field(0, ge=0, le=4)
+    seamless: bool = False
+
+    @model_validator(mode="after")
+    def check_interval(self):
+        if self.end_sec is not None and self.end_sec <= self.start_sec:
+            raise ValueError("片段结束时间必须晚于起点")
+        return self
+
+
+class VideoProject(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str | None = Field(None, pattern=r"^[0-9a-f]{32}$")
+    name: str = Field("纯视频循环", min_length=1, max_length=80)
+    preset: Literal["video"] = "video"
+    options: VideoOptions = Field(default_factory=VideoOptions)
+    filename: str | None = Field(None, max_length=255)
+    source_url: str | None = None
+
+
 def material_bytes(value, media, limit):
     header, separator, payload = value.partition(",")
     if not separator or not header.startswith("data:") or not header.endswith(";base64"):
@@ -109,6 +142,8 @@ def save_project(root: Path, project):
     resources = target.parent / "assets"
 
     with _MANIFEST_LOCK:
+        if target.is_file() and json.loads(target.read_text(encoding="utf8")).get("preset") == "video":
+            raise ValueError("此工程使用纯视频模板")
         resources.mkdir(parents=True, exist_ok=True)
         if resources.resolve().parent != target.parent.resolve():
             raise ValueError("工程素材目录无效")
@@ -137,11 +172,66 @@ def load_project(root: Path, project_id):
     raw = json.loads(target.read_text(encoding="utf8"))
     if raw.pop("version", None) != 1:
         raise ValueError("无法打开该版本的工坊工程")
+    if raw["preset"] == "video":
+        source = raw.pop("source")
+        return VideoProject(**raw, source_url=f"/api/projects/{project_id}/source" if source else None)
     raw["assets"] = {slot: data_url(_read_resource(target.parent, path), "image/png")
                      for slot, path in raw["assets"].items()}
     if raw["sequences"]:
         raw["sequences"] = data_url(_read_resource(target.parent, raw["sequences"]), "application/zip")
     return Project.model_validate(raw)
+
+
+def video_source_path(root, project_id):
+    target = _manifest_path(root, project_id)
+    raw = json.loads(target.read_text(encoding="utf8"))
+    source = raw.get("source")
+    if raw.get("preset") != "video" or not source:
+        raise FileNotFoundError(project_id)
+    path = target.parent / source
+    if path.resolve().parent != (target.parent / "assets").resolve() or not path.is_file():
+        raise FileNotFoundError(project_id)
+    return path
+
+
+def save_video_project(root, project, media, incoming=None):
+    project_id = project.id or uuid4().hex
+    target = _manifest_path(root, project_id)
+    resources = target.parent / "assets"
+    with _MANIFEST_LOCK:
+        previous = json.loads(target.read_text(encoding="utf8")) if target.is_file() else {}
+        if previous and previous.get("preset") != "video":
+            raise ValueError("此工程使用桌宠模板")
+        if media == "keep" and not previous:
+            raise ValueError("请重新选择源文件或内置示例")
+        resources.mkdir(parents=True, exist_ok=True)
+        if resources.resolve().parent != target.parent.resolve():
+            raise ValueError("工程素材目录无效")
+        old_source = previous.get("source")
+        source = old_source if media == "keep" else None
+        filename = previous.get("filename") if media == "keep" else None
+        if incoming is not None:
+            source = f"assets/{uuid4().hex}{incoming.suffix}"
+            incoming.replace(target.parent / source)
+            filename = project.filename
+        try:
+            manifest = {**project.model_dump(exclude={"source_url"}), "id": project_id,
+                        "filename": filename, "source": source, "version": 1}
+            temporary = target.with_suffix(".tmp")
+            temporary.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf8")
+            temporary.replace(target)
+        except OSError:
+            if incoming is not None:
+                (target.parent / source).unlink(missing_ok=True)
+            raise
+        # A browser may keep the previous file open on Windows. Retry on later saves.
+        for old_path in resources.iterdir():
+            if HEX_ID.fullmatch(old_path.stem) and f"assets/{old_path.name}" != source and old_path.is_file():
+                try:
+                    old_path.unlink(missing_ok=True)
+                except PermissionError:
+                    pass
+        return load_project(root, project_id)
 
 
 def list_projects(root: Path):

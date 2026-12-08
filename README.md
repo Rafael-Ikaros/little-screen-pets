@@ -6,6 +6,8 @@
 
 从 [GitHub Releases](https://github.com/Rafael-Ikaros/little-screen-pets/releases) 下载 Windows x64 ZIP，完整解压后双击 `Start Studio.cmd`。运行环境随包附带。可以在浏览器里编辑内置演示或导入自己的透明 PNG 序列，查看 40 FPS 解码预览并下载 v3 外闪包。发行包使用自制演示素材。需要本地角色素材的开发工作流见 [工坊说明](studio/README.md)。
 
+当前源码还提供「纯视频循环」。可以把 MP4 或 GIF 裁成 240 × 240 的连续动画，导出 v4 `video.bin`，并按包内帧率预览。随源码构建的播放器能按包头选择视频循环或桌宠动作。[导入与导出方法](studio/README.md#纯视频循环)
+
 | 角色 | 上电后会做什么 | 原速预览 | 下载素材 |
 | --- | --- | --- | --- |
 | 纯烬艾雅法拉 | 在两个站位间走走停停，偶尔互动、坐卧或拿出法杖，随机施放三种技能 | [漫步与施法](assets/eyja/patrol/preview.webm) | [漫步与随机施法包](assets/eyja/patrol/patrol.bin) |
@@ -46,7 +48,7 @@ python @tool write assets/eyja/patrol/patrol.bin --address 0x10000 --backup nor-
 
 ## 工程与素材制作
 
-- [firmware](firmware/) 包含播放器源码、Keil 工程和发布镜像。使用 Keil MDK、Arm Compiler 6、GD32E23x DFP 1.0.2 和 CMSIS，打开 [LittleScreenPets.uvprojx](firmware/LittleScreenPets.uvprojx) 可编译当前播放器。
+- [firmware](firmware/) 包含播放器源码、Keil 工程和发布镜像。打开 [LittleScreenPets.uvprojx](firmware/LittleScreenPets.uvprojx) 的 `GD32E23x` 目标即可编译。已用 Keil MDK、Arm Compiler 6.24、GD32E23x DFP 1.0.2 和 ARM CMSIS 6.3.0 复现发布 HEX。工程的 RTE 元数据声明 CMSIS 5.8.0，本次构建的编译器包含路径解析到 CMSIS 6.3.0。
 - [assets/eyja/patrol](assets/eyja/patrol/) 包含漫步与随机施法版的骨骼、纹理、背景、预览和外闪包。[动作与重新打包说明](assets/eyja/patrol/README.md)
 - [assets/ikaros/quiet-wings](assets/ikaros/quiet-wings/) 包含伊卡洛斯最终版的外闪包、预览和实测记录。
 - [tools](tools/) 包含外闪读写、艾雅法拉素材导出、差分打包和测速工具。

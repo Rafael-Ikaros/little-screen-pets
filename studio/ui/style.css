@@ -173,3 +173,24 @@ input[type="checkbox"], input[type="range"], progress { accent-color: var(--acce
   .frame-counter { width: auto; }
   .ruler { margin-right: 12ch; }
 }
+
+.video-workbench { grid-template-columns: minmax(0, 1fr) minmax(265px, 340px); }
+.video-preview { grid-column: 1; }
+.video-settings { grid-column: 2; }
+.video-settings .file-info { margin-top: 6px; }
+.video-fields { min-width: 0; margin: 0; padding: 0; border: 0; }
+.video-transport { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-height: 54px; padding-block: 8px; }
+.video-transport .stage-format { margin-left: 0; white-space: nowrap; }
+.video-job-controls, .video-results { display: grid; gap: 8px; }
+.video-job-controls progress { width: min(100%, 560px); height: 12px; }
+
+@media (max-width: 760px) {
+  .video-workbench { grid-template-columns: minmax(0, 1fr); }
+  .video-settings, .video-output { grid-column: 1; grid-row: auto; }
+}
+
+.video-transport .seek { min-width: 70px; }
+.video-clip-actions { display: flex; gap: 6px; }
+.video-estimate-caption { padding: 8px 14px; color: var(--muted); font-size: 11px; }
+.video-drop-zone { padding: 8px; border: 1px dashed var(--line); border-radius: 6px; }
+.video-drop-zone.dragging { border-color: var(--accent); background: #3a2b39; }

@@ -63,6 +63,7 @@ let optionInputs = new Map();
 let presets = {};
 let projects = [];
 let active;
+let videoMode = false;
 let requestNumber = 0;
 let frameController;
 let renderTimer;
@@ -161,6 +162,12 @@ function edit(draft = active, delay = 75, sliding = false) {
 }
 
 function renderToolbar() {
+  if (videoMode) {
+    videoStudio.syncToolbar(Boolean(opening));
+    return;
+  }
+  $("project-name").readOnly = false;
+  $("reset-project").disabled = false;
   const project = active.project;
   if (document.activeElement !== $("project-name")) $("project-name").value = project.name;
   $("preset").value = project.preset;
@@ -174,14 +181,32 @@ function renderToolbar() {
 
 async function listProjects() {
   const result = await json("/api/projects");
-  projects = result.projects.filter((project) => presets[project.preset]?.label);
+  projects = result.projects.filter((project) => project.preset === "video" || presets[project.preset]?.label);
   $("projects").replaceChildren(new Option("选择工程…", ""), ...projects.map(
-    (project) => new Option(project.name + " · " + presetLabel(project.preset), project.id),
+    (project) => new Option(project.name + " · " + (project.preset === "video" ? videoLabel() : presetLabel(project.preset)), project.id),
   ));
   renderToolbar();
 }
 
+function showWorkbench(videoSelected) {
+  if (!videoSelected && videoMode) videoStudio.pause();
+  videoMode = videoSelected;
+  $("pet-workbench").hidden = $("generate").hidden = videoSelected;
+  $("video-workbench").hidden = $("video-generate").hidden = !videoSelected;
+}
+
+function activateVideo(persist = true) {
+  stopPlayback();
+  if (drag) endDrag(drag.pointer);
+  cancelFrame();
+  showWorkbench(true);
+  if (persist) remember(videoStudio.project());
+  renderToolbar();
+  videoStudio.show();
+}
+
 function activate(draft, persist = true) {
+  showWorkbench(false);
   if (active) stopPlayback();
   if (drag) endDrag(drag.pointer);
   cancelFrame();
@@ -204,17 +229,26 @@ async function openProject(id) {
   opening?.abort();
   const controller = new AbortController();
   opening = controller;
-  active.saveStatus = "正在打开工程…";
-  renderToolbar();
+  if (videoMode) videoStudio.setStatus("正在打开工程…");
+  else {
+    active.saveStatus = "正在打开工程…";
+    renderToolbar();
+  }
   try {
     const project = await json("/api/projects/" + encodeURIComponent(id), undefined, controller.signal);
     if (controller.signal.aborted) return;
-    if (!presets[project.preset]?.label) throw new Error("本地缺少该工程使用的角色模板。");
-    activate(newDraft(project.preset, project));
+    if (project.preset === "video") {
+      videoStudio.replace(project);
+      activateVideo();
+    } else {
+      if (!presets[project.preset]?.label) throw new Error("本地缺少该工程使用的角色模板。");
+      activate(newDraft(project.preset, project));
+    }
   } catch (error) {
     if (!controller.signal.aborted) {
-      active.saveStatus = message(error);
-      if (error.status === 404) remember(active.project);
+      if (videoMode) videoStudio.setStatus(message(error));
+      else active.saveStatus = message(error);
+      if (error.status === 404) remember(videoMode ? videoStudio.project() : active.project);
     }
   } finally {
     if (opening === controller) {
@@ -249,7 +283,7 @@ async function saveProject() {
       draft.project.id = saved.id;
       draft.saveStatus = "已保存此前的修改，当前改动待保存。";
     }
-    if (draft === active) remember(draft.project);
+    if (draft === active && !videoMode) remember(draft.project);
     try { await listProjects(); }
     catch { draft.saveStatus += " 工程列表暂时无法刷新。"; }
   } catch (error) {
@@ -497,6 +531,7 @@ function cancelFrame() {
 }
 
 function scheduleFrame(delay = 40) {
+  if (videoMode) return;
   cancelFrame();
   if (active.mode === "live") {
     renderTimer = setTimeout(() => {
@@ -507,7 +542,7 @@ function scheduleFrame(delay = 40) {
 }
 
 function scheduleSlidingFrame() {
-  if (active.mode !== "live") return;
+  if (videoMode || active.mode !== "live") return;
   slidingFramePending = true;
   if (frameController || renderTimer != null) return;
   renderTimer = setTimeout(() => {
@@ -1072,6 +1107,20 @@ function flashAddress(value) {
 function comma(value) { return Number(value).toLocaleString("zh-CN"); }
 function mib(value) { return (value / 2 ** 20).toFixed(2) + " MiB"; }
 
+function writeCommand(filename, address) {
+  return address ? "python tools/nor_flash_tool.py --service tools/nor_flash_fast.bin write " + filename +
+    " --address " + address + " --backup nor-backup.bin --confirm-write --verify crc32" : "";
+}
+
+async function copyWriteCommand(id) {
+  try {
+    await navigator.clipboard.writeText($(id).textContent);
+    return "已复制。";
+  } catch {
+    return "剪贴板不可用，可选中上方命令手动复制。";
+  }
+}
+
 function renderOutput() {
   const result = active.result || sampleExport();
   const job = active.job;
@@ -1114,9 +1163,7 @@ function renderOutput() {
   link("firmware-link", result.firmware_url || (result.firmware && "/player.hex"));
   note("firmware-path", result.firmware ? "配套固件 " + result.firmware : "");
   $("write-guide").hidden = !address || !result.package;
-  $("write-command").textContent = address
-    ? "python tools/nor_flash_tool.py --service tools/nor_flash_fast.bin write pet.bin --address " +
-      address + " --backup nor-backup.bin --confirm-write --verify crc32" : "";
+  $("write-command").textContent = writeCommand("pet.bin", address);
 }
 
 async function generate() {
@@ -1167,6 +1214,10 @@ for (const definition of TRANSFORM_FIELDS) {
 }
 
 $("project-name").addEventListener("input", (event) => {
+  if (videoMode) {
+    videoStudio.setName(event.target.value);
+    return;
+  }
   active.project.name = event.target.value;
   dirty(active, false);
   renderToolbar();
@@ -1175,16 +1226,21 @@ $("preset").addEventListener("change", (event) => {
   opening?.abort();
   opening = null;
   const preset = event.target.value;
-  activate(drafts[preset] || newDraft(preset));
+  if (preset === "video") activateVideo();
+  else activate(drafts[preset] || newDraft(preset));
 });
 $("projects").addEventListener("change", (event) => {
-  if (event.target.value && event.target.value !== active.project.id) openProject(event.target.value);
+  const current = videoMode ? videoStudio.project() : active.project;
+  if (event.target.value && event.target.value !== current.id) openProject(event.target.value);
 });
-$("save-project").addEventListener("click", saveProject);
+$("save-project").addEventListener("click", () => videoMode ? videoStudio.save() : saveProject());
 $("reset-project").addEventListener("click", () => {
   opening?.abort();
   opening = null;
-  activate(newDraft(active.project.preset));
+  if (videoMode) {
+    videoStudio.replace();
+    activateVideo();
+  } else activate(newDraft(active.project.preset));
 });
 $("reset-options").addEventListener("click", () => {
   active.project.options = {};
@@ -1276,7 +1332,7 @@ $("prev-frame").addEventListener("click", () => chooseFrame(timelineState().fram
 $("next-frame").addEventListener("click", () => chooseFrame(timelineState().frame + 1));
 $("play").addEventListener("click", togglePlayback);
 document.addEventListener("keydown", (event) => {
-  if ($("workspace").inert || event.altKey || event.ctrlKey || event.metaKey || event.defaultPrevented ||
+  if (videoMode || $("workspace").inert || event.altKey || event.ctrlKey || event.metaKey || event.defaultPrevented ||
       event.target.closest("input, select, textarea, summary, [contenteditable]")) return;
   if (event.code === "Space" && !event.repeat && !event.target.closest("button, a") && !$("play").disabled) {
     event.preventDefault();
@@ -1304,14 +1360,15 @@ video.addEventListener("error", () => {
 $("generate").addEventListener("click", generate);
 $("copy-command").addEventListener("click", async () => {
   const draft = active;
-  try {
-    await navigator.clipboard.writeText($("write-command").textContent);
-    draft.copyStatus = "已复制。";
-  } catch {
-    draft.copyStatus = "剪贴板不可用，可选中上方命令手动复制。";
-  }
+  draft.copyStatus = await copyWriteCommand("write-command");
   if (active === draft) note("copy-status", draft.copyStatus);
 });
+
+const videoStudio = createVideoStudio({ renderToolbar, listProjects, remember, isVisible: () => videoMode });
+
+function videoLabel() {
+  return presets.video?.label || "纯视频循环";
+}
 
 async function start() {
   const saved = lastProject();
@@ -1322,7 +1379,11 @@ async function start() {
     return;
   }
   const available = presets.has_ikaros_rig ? ["ikaros", "eyja"] : ["eyja"];
-  $("preset").replaceChildren(...available.map((preset) => new Option(presetLabel(preset), preset)));
+  $("preset").replaceChildren(
+    ...available.map((preset) => new Option("PNG 桌宠 · " + presetLabel(preset) +
+      (preset === presets.default_preset ? "（默认）" : ""), preset)),
+    new Option(videoLabel(), "video"),
+  );
   activate(newDraft(presets.default_preset), false);
   try {
     await listProjects();

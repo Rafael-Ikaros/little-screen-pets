@@ -40,7 +40,7 @@ typedef struct {
 } EyjaDeltaStats;
 
 extern volatile EyjaDeltaStats eyja_delta_stats;
-/* Play a v1, v2 or v3 EYJADLT1 package from external flash. */
+/* Play a v1-v4 EYJADLT1 package from external flash. */
 void EyjaDelta_Run(void);
 
 #endif

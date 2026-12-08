@@ -5,7 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
   <title>小屏桌宠工坊</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%277%27 fill=%27%2345313e%27/%3E%3Cpath d=%27M8 9h16v12H8zM13 25h6%27 fill=%27none%27 stroke=%27%23ffc2cf%27 stroke-width=%272%27 stroke-linejoin=%27round%27/%3E%3Ccircle cx=%2713%27 cy=%2714%27 r=%271%27 fill=%27%23ffc2cf%27/%3E%3Ccircle cx=%2719%27 cy=%2714%27 r=%271%27 fill=%27%23ffc2cf%27/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/ui/style.css">
+  <script defer src="/ui/video.js"></script>
   <script defer src="/ui/app.js"></script>
 </head>
 <body>
@@ -20,7 +22,7 @@
   <main id="workspace" class="shell workspace" inert>
     <section class="toolbar panel" aria-label="工程工具栏">
       <label class="field project-name"><span>工程名称</span><input id="project-name" type="text" maxlength="80" autocomplete="off"></label>
-      <label class="field"><span>角色模板</span>
+      <label class="field"><span>模板</span>
         <select id="preset"></select>
       </label>
       <label class="field saved-project"><span>已保存工程</span><select id="projects"><option value="">选择工程…</option></select></label>
@@ -28,11 +30,12 @@
         <button id="save-project" class="button" type="button">保存工程</button>
         <button id="reset-project" class="button" type="button" title="按当前模板新建未保存副本">重置工程</button>
         <button id="generate" class="button primary" type="button">导出 40 FPS 外闪包</button>
+        <button id="video-generate" class="button primary" type="button" hidden>导出视频外闪包</button>
       </div>
       <p id="project-status" class="toolbar-status" role="status"></p>
     </section>
 
-    <div class="workbench">
+    <div id="pet-workbench" class="workbench">
       <aside class="panel parts-panel" aria-labelledby="parts-heading">
         <div class="panel-header"><h2 id="parts-heading">部件</h2></div>
         <div class="panel-body">
@@ -163,6 +166,104 @@
               <pre><code id="write-command"></code></pre>
               <button id="copy-command" type="button" class="button">复制写入校验命令</button>
               <p id="copy-status" class="feedback" role="status" hidden></p>
+            </details>
+          </div>
+        </div>
+      </section>
+    </div>
+    <div id="video-workbench" class="workbench video-workbench" hidden>
+      <section class="panel preview-panel video-preview" aria-labelledby="video-preview-heading">
+        <div class="panel-header preview-header">
+          <h2 id="video-preview-heading">视频预览</h2>
+          <div class="segmented" role="group" aria-label="视频预览模式">
+            <button id="video-show-source" type="button" aria-pressed="true">源裁剪</button>
+            <button id="video-show-quantized" type="button" aria-pressed="false" disabled>本帧 256 色</button>
+            <button id="video-show-output" type="button" aria-pressed="false" disabled>外闪解码</button>
+          </div>
+        </div>
+        <div class="stage">
+          <div class="viewfinder">
+            <canvas id="video-canvas" width="240" height="240" aria-label="240 × 240 源裁剪预览"></canvas>
+            <canvas id="video-quantized-canvas" width="240" height="240" aria-label="240 × 240 单帧 256 色估色预览" hidden></canvas>
+            <video id="video-preview" width="240" height="240" preload="metadata" muted playsinline loop controls aria-label="从 video.bin 解码的 WebM" hidden></video>
+            <p id="video-preview-note" class="media-note" role="status">请选择视频素材。</p>
+          </div>
+        </div>
+        <p id="video-estimate-caption" class="video-estimate-caption" hidden>单帧估色 · 用于比较当前帧，实际效果请查看外闪解码预览。</p>
+        <div id="video-transport" class="stage-footer video-transport" hidden>
+          <button id="video-play" class="button" type="button">预览片段</button>
+          <label for="video-seek" class="sr-only">原片时间</label>
+          <input id="video-seek" class="seek" type="range" min="0" max="0" step="0.001" value="0">
+          <output id="video-time" class="stage-format" for="video-seek">0.00 s</output>
+          <div class="video-clip-actions">
+            <button id="video-set-start" class="button" type="button">设为起点</button>
+            <button id="video-set-end" class="button" type="button" title="结束点不抽帧">设为终点</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel video-settings" aria-labelledby="video-settings-heading">
+        <div class="panel-header"><h2 id="video-settings-heading">纯视频循环</h2><span class="stage-format">240 × 240 PX</span></div>
+        <fieldset id="video-settings" class="video-fields">
+          <legend class="sr-only">视频素材和导出设置</legend>
+          <div class="inspector-section">
+            <div id="video-drop-zone" class="video-drop-zone">
+              <div class="action-row">
+                <button id="video-pick" class="button" type="button">选择素材</button>
+                <button id="video-demo" class="quiet-button" type="button">载入示例 GIF</button>
+              </div>
+              <input id="video-input" type="file" accept=".mp4,.webm,.mov,.gif,.webp,.apng,.png,.zip" hidden>
+              <p id="video-filename" class="file-info" role="status">尚未选择素材</p>
+              <p class="file-info">可拖入单个 MP4 / WebM / MOV、GIF / WebP / APNG 或编号 PNG 序列 ZIP。</p>
+            </div>
+          </div>
+          <div class="inspector-section">
+            <div class="field-grid">
+              <label class="field"><span>画面适配</span><select id="video-fit"><option value="cover">裁切填满</option><option value="contain">完整显示</option></select></label>
+              <label class="field"><span>背景颜色</span><input id="video-background" type="color" value="#000000"></label>
+              <label class="field"><span>水平偏移（px）</span><input id="video-dx" type="number" value="0" min="-480" max="480" step="any" required></label>
+              <label class="field"><span>垂直偏移（px）</span><input id="video-dy" type="number" value="0" min="-480" max="480" step="any" required></label>
+              <label class="field"><span>缩放倍率</span><input id="video-scale" type="number" value="1" min="0.05" max="5" step="any" required></label>
+              <label class="field"><span>输出帧率（FPS）</span><input id="video-fps" type="number" value="24" min="1" max="60" step="1" required></label>
+              <label class="field"><span>起始时间（秒）</span><input id="video-start-sec" type="number" value="0" min="0" step="any" required></label>
+              <label class="field"><span>结束时间（秒）</span><input id="video-end-sec" type="number" min="0" step="any" placeholder="原片末尾"></label>
+              <label class="field"><span>调色板</span><select id="video-palette-mode"><option value="adaptive">自适应</option><option value="global">全局</option></select></label>
+              <label class="field"><span>帧差阈值</span><input id="video-delta-threshold" type="number" value="0" min="0" max="4" step="1" required></label>
+            </div>
+            <label class="check-row"><input id="video-seamless" type="checkbox">无缝循环</label>
+          </div>
+        </fieldset>
+      </section>
+
+      <section class="panel output-panel video-output" aria-labelledby="video-output-heading">
+        <div class="panel-header"><h2 id="video-output-heading">视频外闪导出</h2><span id="video-job-state" class="job-state" hidden></span></div>
+        <div class="panel-body output-body">
+          <p id="video-job-message" role="status">导出完成后可播放从 video.bin 解码的预览。</p>
+          <div id="video-job-controls" class="video-job-controls" hidden>
+            <progress id="video-job-progress" aria-label="导出进度"></progress>
+            <div class="action-row">
+              <button id="video-cancel" class="button" type="button" hidden>取消导出</button>
+              <button id="video-retry" class="button" type="button" hidden>重试导出</button>
+            </div>
+          </div>
+          <div id="video-results" class="video-results" hidden>
+            <div id="video-capacity" class="capacity" hidden>
+              <div class="section-heading"><label for="video-capacity-bar">16 MiB NOR · 可用素材区</label><span id="video-capacity-usage"></span></div>
+              <progress id="video-capacity-bar" max="16711680" value="0"></progress>
+            </div>
+            <dl class="diagnostics" id="video-output-metrics"></dl>
+            <p id="video-budget-warning" class="feedback" role="status" hidden></p>
+            <div class="action-row">
+              <a id="video-package-link" class="button" download="video.bin" hidden>下载 video.bin</a>
+              <a id="video-report-link" class="button" download hidden>下载报告</a>
+              <a id="video-firmware-link" class="quiet-button" download hidden>下载视频版 HEX</a>
+            </div>
+            <details id="video-write-guide" class="write-guide" hidden>
+              <summary>写入与 CRC32 校验命令</summary>
+              <p>将下载的 <code>video.bin</code> 放到仓库根目录。先将目标板切到 72 MHz 准备固件，核对 JEDEC ID <code>C84018</code>，并准备覆盖目标区域的已验证备份 <code>nor-backup.bin</code>。命令从仓库根目录运行。</p>
+              <pre><code id="video-write-command"></code></pre>
+              <button id="video-copy-command" type="button" class="button">复制写入校验命令</button>
+              <p id="video-copy-status" class="feedback" role="status" hidden></p>
             </details>
           </div>
         </div>

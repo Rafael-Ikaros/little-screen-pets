@@ -1,6 +1,7 @@
 """Launch with python -m studio.server from the Little Screen Pets repository."""
 
 import argparse
+import asyncio
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
@@ -9,6 +10,7 @@ from io import BytesIO
 import json
 import logging
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Lock, Timer
 from time import time
 from typing import Literal
@@ -24,8 +26,9 @@ import uvicorn
 
 from .demo_sequence import build_demo_sequence_zip
 from .pipeline import ACTION_NAMES, FIRMWARE, OUTPUT, ROOT, export, make_scene
-from .project import HEX_ID, SLOTS, Project, data_url, list_projects, load_project, materials, save_project
+from .project import HEX_ID, SLOTS, Project, VideoProject, data_url, list_projects, load_project, materials, save_project
 from .sequences import local_eyja_sequence_zip, local_eyja_source
+from .video import router as video_router
 
 UI = Path(__file__).with_name("ui")
 SIBLING = ROOT.parent / "GD32E230-LaoWang"
@@ -35,7 +38,8 @@ SAMPLE_VIDEOS = {
     "eyja": ROOT / "assets/eyja/patrol/preview.webm",
 }
 DEMO_ZIP = "cream-rabbit.zip"
-ARTIFACTS = {"preview.webm", "pet.bin", "pet.json"}
+PET_ARTIFACTS = {"preview.webm", "pet.bin", "pet.json"}
+ARTIFACTS = PET_ARTIFACTS | {"video.bin", "video.json"}
 PROJECTS = ROOT / "studio-projects"
 EXPORT_RETENTION = 7 * 24 * 60 * 60
 EXPORT_KEEP = 12
@@ -84,12 +88,22 @@ async def lifespan(app):
     prune_exports(OUTPUT, time())
     app.state.scenes = OrderedDict()
     app.state.scene_lock = Lock()
-    with ThreadPoolExecutor(max_workers=1) as worker:
+    with TemporaryDirectory(prefix=".video-", dir=OUTPUT) as temporary, ThreadPoolExecutor(max_workers=1) as worker:
         app.state.worker = worker
-        yield
+        app.state.video_workspace = Path(temporary)
+        app.state.video_jobs = {}
+        app.state.prune_exports = lambda: prune_exports(OUTPUT, time())
+        try:
+            yield
+        finally:
+            pending = list(app.state.video_jobs.values())
+            for job in pending:
+                job.cancel.set()
+            await asyncio.gather(*(job.task for job in pending if job.task), return_exceptions=True)
 
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None)
+app.include_router(video_router)
 
 
 def finished(job_id, details):
@@ -132,7 +146,8 @@ def index():
 @app.get("/api/presets")
 def presets():
     has_ikaros = has_ikaros_rig()
-    result = {"has_ikaros_rig": has_ikaros, "default_preset": "ikaros" if has_ikaros else "eyja"}
+    result = {"has_ikaros_rig": has_ikaros, "default_preset": "ikaros" if has_ikaros else "eyja",
+              "video": {"label": "纯视频循环"}}
     if local_eyja_source() is None:
         result["eyja"] = {"label": "奶油兔 · 内置示例", "source_zip": f"/samples/{DEMO_ZIP}"}
     else:
@@ -168,7 +183,7 @@ def local_sample(name):
     if SAMPLE_VIDEOS[name].is_file():
         item["reference_preview"] = f"/samples/{name}.webm"
     folder = OUTPUT / f"{name}-demo"
-    if not all((folder / filename).is_file() for filename in ARTIFACTS):
+    if not all((folder / filename).is_file() for filename in PET_ARTIFACTS):
         return item
     try:
         saved = json.loads((folder / "status.json").read_text(encoding="utf8"))
@@ -249,7 +264,7 @@ def projects():
     return {"projects": list_projects(PROJECTS)}
 
 
-@app.get("/api/projects/{project_id}", response_model=Project)
+@app.get("/api/projects/{project_id}", response_model=Project | VideoProject)
 def open_project(project_id: str):
     try:
         return load_project(PROJECTS, project_id)

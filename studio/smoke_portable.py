@@ -94,20 +94,31 @@ def running(argv, cwd, env, log):
                 process.wait(timeout=15)
 
 
-def request(base, path, data=None):
+def request(base, path, data=None, *, method=None):
     headers = {}
     if data is not None:
         data = json.dumps(data).encode()
         headers["Content-Type"] = "application/json"
     try:
-        with HTTP.open(Request(base + path, data=data, headers=headers), timeout=20) as response:
+        with HTTP.open(Request(base + path, data=data, headers=headers, method=method), timeout=20) as response:
             return response.read()
     except HTTPError as exc:
         raise ValueError(f"HTTP {exc.code} for {path}: {exc.read().decode(errors='replace')}") from exc
 
 
-def api(base, path, data=None):
-    return json.loads(request(base, path, data))
+def api(base, path, data=None, *, method=None):
+    return json.loads(request(base, path, data, method=method))
+
+
+def wait_for_export(base, path, label):
+    deadline = time.monotonic() + 180
+    while True:
+        job = api(base, path)
+        if job["status"] == "ready":
+            return job
+        check(job["status"] in {"queued", "running"}, f"{label} export failed: {job}")
+        check(time.monotonic() < deadline, f"{label} export timed out: {job}")
+        time.sleep(.5)
 
 
 def live_and_export(base, launcher):
@@ -121,7 +132,9 @@ def live_and_export(base, launcher):
             check(time.monotonic() < deadline, "Studio HTTP startup timed out")
             time.sleep(.2)
 
-    check(b"/ui/app.js" in request(base, "/"), "Studio UI was not served")
+    index = request(base, "/")
+    check(b"/ui/app.js" in index, "Studio UI was not served")
+    check(b"/ui/video.js" in index and request(base, "/ui/video.js"), "Studio video UI was not served")
     check(presets["has_ikaros_rig"] is False and "ikaros" not in presets,
           "Private preset was exposed in the portable app")
     preset = presets["default_preset"]
@@ -140,14 +153,7 @@ def live_and_export(base, launcher):
           "Live frame was not a 240 x 240 PNG at 40 FPS")
 
     job_id = api(base, "/api/jobs", project)["id"]
-    deadline = time.monotonic() + 180
-    while True:
-        job = api(base, f"/api/jobs/{job_id}")
-        if job["status"] == "ready":
-            break
-        check(job["status"] in {"queued", "running"}, f"Export failed: {job}")
-        check(time.monotonic() < deadline, f"Export timed out: {job['message']}")
-        time.sleep(.5)
+    job = wait_for_export(base, f"/api/jobs/{job_id}", "v3")
 
     report = api(base, job["report"])
     packed = request(base, job["package"])
@@ -166,11 +172,39 @@ def live_and_export(base, launcher):
     return request(base, job["preview"]), job["frames"]
 
 
+def video_export(base):
+    fps = 24
+    job_id = api(base, "/api/video/jobs", {"source_type": "demo", "filename": "demo.gif", "fps": fps})["id"]
+    path = f"/api/video/jobs/{job_id}"
+    request(base, f"{path}/compile", method="POST")
+    job = wait_for_export(base, path, "v4")
+    report = api(base, job["report"])
+    packed = request(base, job["package"])
+    header = struct.unpack_from("<8s14I", packed)
+    crc32 = zlib.crc32(packed[64:])
+    check(header[:6] == (b"EYJADLT1", 4, 240, 240, fps, 6)
+          and header[8:10] == (64, 576) and header[6] == report["clip_count"] == 1
+          and header[10:12] == (len(packed), crc32)
+          and int(job["crc32"], 16) == int(report["crc32_payload"], 16) == crc32
+          and int(report["crc32"], 16) == zlib.crc32(packed)
+          and job["bytes"] == report["bytes"] == len(packed)
+          and report["version"] == 4
+          and job["fps"] == report["fps"] == fps and job["frames"] == report["frames"] > 1,
+          "v4 demo BIN header, payload CRC32, or export report did not match")
+    clip_id, clip_frames, _, duration_us = struct.unpack_from("<4I", packed, header[9])
+    check(clip_id == 0 and clip_frames == job["frames"] and
+          abs(duration_us * fps - clip_frames * 1_000_000) * 2 <= fps,
+          "v4 demo BIN clip directory does not match its frame count or duration")
+    print(f"v4 GIF demo: BIN {len(packed):,} bytes; CRC32 {crc32:08X}", flush=True)
+    return request(base, job["preview"]), job["frames"]
+
+
 def ebml_elements(content):
     """Read the length-delimited elements written by the portable WebM encoder."""
     end = len(content)
     pos = 0
     while pos < end:
+        offset = pos
         id_width = 9 - content[pos].bit_length()
         check(id_width <= 4 and pos + id_width < end, "Invalid WebM element ID")
         element = int.from_bytes(content[pos:pos + id_width])
@@ -180,28 +214,66 @@ def ebml_elements(content):
         size = int.from_bytes(content[pos:pos + size_width]) & ((1 << (size_width * 7)) - 1)
         pos += size_width
         check(pos + size <= end, "Truncated WebM element")
-        yield element, content[pos:pos + size]
+        yield element, offset, content[pos:pos + size]
         pos += size
 
 
-def verify_timestamps(webm, frames):
-    segment = dict(ebml_elements(memoryview(webm)))[0x18538067]
+def ebml_fields(content):
+    return {element: payload for element, _, payload in ebml_elements(content)}
+
+
+def verify_timestamps(webm, frames, fps=40):
+    segment = ebml_fields(memoryview(webm))[0x18538067]
+    elements = list(ebml_elements(segment))
+    fields = {element: payload for element, _, payload in elements}
+    offsets = {element: offset for element, offset, _ in elements}
+    info = ebml_fields(fields[0x1549A966])
+    scale = int.from_bytes(info[0x2AD7B1])
+    check(scale == (1_000_000 if fps == 40 else 1_000), "Unexpected WebM timestamp scale")
+    ticks_per_second = 1_000_000_000 // scale
+    duration = struct.unpack(">d", info[0x4489])[0] / ticks_per_second
+    check(abs(duration - frames / fps) < 1e-9, f"Unexpected WebM duration: {duration} s")
+
+    track = ebml_fields(ebml_fields(fields[0x1654AE6B])[0xAE])
+    default_duration = int.from_bytes(track[0x23E383])
+    check(abs(default_duration * fps - 1_000_000_000) * 2 <= fps,
+          "WebM DefaultDuration does not match the frame rate")
+
+    seek_positions = {}
+    for _, _, payload in ebml_elements(fields[0x114D9B74]):
+        seek = ebml_fields(payload)
+        seek_positions[int.from_bytes(seek[0x53AB])] = int.from_bytes(seek[0x53AC])
+    check(seek_positions == {element: offsets[element] for element in (0x1549A966, 0x1654AE6B, 0x1C53BB6B)},
+          "WebM SeekHead does not point to Info, Tracks and Cues")
+
     timestamps = []
-    for key, payload in ebml_elements(segment):
-        if key == 0x1549A966:  # Segment Info
-            info = dict(ebml_elements(payload))
-            check(int.from_bytes(info[0x2AD7B1]) == 1_000_000, "WebM timestamp scale was not 1 ms")
+    clusters = []
+    for key, offset, payload in elements:
         if key == 0x1F43B675:  # Cluster
             entries = list(ebml_elements(payload))
-            clock = next(int.from_bytes(value) for element, value in entries if element == 0xE7)
-            for element, block in entries:
+            clock = int.from_bytes(ebml_fields(payload)[0xE7])
+            first_block = len(timestamps)
+            for element, _, block in entries:
                 if element == 0xA3:  # SimpleBlock
-                    check(len(block) > 4 and block[0] == 0x81 and not block[3] & 0x06,
-                          "Expected an unlaced block for the single video track")
+                    check(len(block) > 4 and block[0] == 0x81 and block[3] & 0x86 == 0x80,
+                          "Expected an unlaced keyframe for the single video track")
                     timestamps.append(clock + struct.unpack_from(">h", block, 1)[0])
-    check(frames > 1 and timestamps == list(range(0, frames * 25, 25)),
-          f"Expected {frames} consecutive 25 ms WebM timestamps, found {len(timestamps)}")
-    print(f"WebM {len(webm):,} bytes; {frames} frames at 25 ms intervals", flush=True)
+            check(first_block < len(timestamps) and timestamps[first_block] == clock,
+                  "WebM Cluster must start with its indexed keyframe")
+            clusters.append((clock, offset))
+    check(frames > 1 and len(timestamps) == frames
+          and all(abs(pts * fps - index * ticks_per_second) * 2 <= fps
+                  for index, pts in enumerate(timestamps)),
+          f"Expected {frames} WebM timestamps at {fps} FPS, found {len(timestamps)}")
+
+    cues = []
+    for _, _, payload in ebml_elements(fields[0x1C53BB6B]):
+        cue = ebml_fields(payload)
+        positions = ebml_fields(cue[0xB7])
+        check(int.from_bytes(positions[0xF7]) == 1, "WebM cue references the wrong track")
+        cues.append((int.from_bytes(cue[0xB3]), int.from_bytes(positions[0xF1])))
+    check(cues == clusters, "WebM cues do not point to the Cluster keyframes")
+    print(f"WebM {len(webm):,} bytes; {frames} frames at {fps} FPS; {len(cues)} cues", flush=True)
 
 
 # A fresh Chromium profile loads the downloaded preview as a video, seeks and reads
@@ -215,28 +287,67 @@ function when(event) {
     video.addEventListener("error", () => reject(Error(video.error.message)), { once: true });
   });
 }
-(async () => {
-  let result;
+function seekFrame(expected, target) {
+  const seeked = when("seeked");
+  const presented = new Promise((resolve, reject) => {
+    let callback;
+    const timeout = setTimeout(() => {
+      video.cancelVideoFrameCallback(callback);
+      reject(Error("No decoded frame for timestamp " + expected));
+    }, 8000);
+    function onFrame(_, metadata) {
+      if (Math.abs(metadata.mediaTime - expected) < .000002) {
+        clearTimeout(timeout);
+        resolve(metadata.mediaTime);
+      } else {
+        callback = video.requestVideoFrameCallback(onFrame);
+      }
+    }
+    callback = video.requestVideoFrameCallback(onFrame);
+  });
+  video.currentTime = target;
+  return Promise.all([seeked, presented]);
+}
+async function decode(name, {frames, fps}) {
+  const response = await fetch("/preview/" + name);
+  if (!response.ok) throw Error("Preview HTTP status " + response.status + " for " + name);
+  const url = URL.createObjectURL(await response.blob());
   try {
-    const response = await fetch("/preview.webm");
-    if (!response.ok) throw Error("Preview HTTP status " + response.status);
-    const url = URL.createObjectURL(await response.blob());
     const loaded = when("loadeddata");
     video.src = url;
     await loaded;
-    const seeked = when("seeked");
-    const target = Math.min(1.025, video.duration / 2);
-    video.currentTime = target;
-    await seeked;
     const canvas = document.createElement("canvas");
     canvas.width = video.videoWidth;
     canvas.height = video.videoHeight;
     const ctx = canvas.getContext("2d");
-    ctx.drawImage(video, 0, 0);
-    const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
-    const hasPicture = pixels.some((value, index) => index % 4 !== 3 && value !== pixels[index % 4]);
-    result = {width: video.videoWidth, height: video.videoHeight, hasPicture,
-              duration: video.duration, currentTime: video.currentTime, target, browser: navigator.userAgent};
+    const first = Math.min(frames - 1, Math.max(1, Math.floor(Math.min(1.025 * fps, frames / 2))));
+    const seeks = [];
+    for (const index of new Set([first, frames - 1, 1])) {
+      const target = (index + .25) / fps;
+      const [, mediaTime] = await seekFrame(index / fps, target);
+      ctx.drawImage(video, 0, 0);
+      const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      const hasPicture = pixels.some((value, i) => i % 4 !== 3 && value !== pixels[i % 4]);
+      seeks.push({index, mediaTime, hasPicture, currentTime: video.currentTime, target});
+    }
+    return {width: video.videoWidth, height: video.videoHeight, duration: video.duration, seeks};
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+(async () => {
+  let result;
+  try {
+    const previews = await (await fetch("/previews")).json();
+    const decoded = {};
+    for (const [name, metadata] of Object.entries(previews)) {
+      try {
+        decoded[name] = await decode(name, metadata);
+      } catch (error) {
+        throw Error(name + ": " + error);
+      }
+    }
+    result = {decoded, browser: navigator.userAgent};
   } catch (error) {
     result = {error: String(error)};
   }
@@ -245,7 +356,7 @@ function when(event) {
 </script>"""
 
 
-def verify_browser(browser, webm, frames, work, env):
+def verify_browser(browser, previews, work, env):
     finished = Event()
     result = {}
 
@@ -253,8 +364,12 @@ def verify_browser(browser, webm, frames, work, env):
         def do_GET(self):
             if self.path == "/":
                 payload, media = BROWSER_PROBE, "text/html"
-            elif self.path == "/preview.webm":
-                payload, media = webm, "video/webm"
+            elif self.path == "/previews":
+                payload = json.dumps({name: {"frames": frames, "fps": fps}
+                                      for name, (_, frames, fps) in previews.items()}).encode()
+                media = "application/json"
+            elif self.path.startswith("/preview/") and self.path[9:] in previews:
+                payload, media = previews[self.path[9:]][0], "video/webm"
             else:
                 self.send_error(404)
                 return
@@ -284,13 +399,19 @@ def verify_browser(browser, webm, frames, work, env):
             command = [str(browser), "--headless=new", "--disable-gpu", "--no-first-run",
                        "--no-proxy-server", f"--user-data-dir={work / 'chromium-profile'}", url]
             with running(command, work, env, work / "chromium.log"):
-                check(finished.wait(45), "Chromium did not report a decoded frame within 45 seconds")
-                check(result.get("width") == result.get("height") == 240
-                      and result["hasPicture"]
-                      and abs(result["duration"] - frames * .025) < .002
-                      and abs(result["currentTime"] - result["target"]) < .002,
-                      f"Chromium video playback or seeking failed: {result}")
-            print(f"Chromium decoded and sought WebM ({result['browser']})", flush=True)
+                check(finished.wait(45), "Chromium did not report decoded frames within 45 seconds")
+                check("decoded" in result, f"Chromium video playback or seeking failed: {result}")
+                for name, (_, frames, fps) in previews.items():
+                    video = result["decoded"][name]
+                    check(video["width"] == video["height"] == 240
+                          and abs(video["duration"] - frames / fps) < .002
+                          and any(seek["index"] == frames - 1 for seek in video["seeks"])
+                          and all(seek["hasPicture"]
+                                  and abs(seek["currentTime"] - seek["target"]) < .002
+                                  and abs(seek["mediaTime"] - seek["index"] / fps) < .000002
+                                  for seek in video["seeks"]),
+                          f"Chromium video playback or seeking failed for {name}: {video}")
+            print(f"Chromium decoded and sought {', '.join(previews)} WebM ({result['browser']})", flush=True)
         finally:
             server.shutdown()
             thread.join()
@@ -317,9 +438,12 @@ def smoke(archive, browser):
                    "--port", str(port)]
         base = f"http://127.0.0.1:{port}"
         with running(command, work, env, work / "studio.log") as launcher:
-            webm, frames = live_and_export(base, launcher)
-            verify_timestamps(webm, frames)
-            verify_browser(browser, webm, frames, work, env)
+            v3_webm, v3_frames = live_and_export(base, launcher)
+            v4_webm, v4_frames = video_export(base)
+        previews = {"v3": (v3_webm, v3_frames, 40), "v4": (v4_webm, v4_frames, 24)}
+        for webm, frames, fps in previews.values():
+            verify_timestamps(webm, frames, fps)
+        verify_browser(browser, previews, work, env)
 
 
 def main():

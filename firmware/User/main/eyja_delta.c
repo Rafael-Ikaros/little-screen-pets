@@ -1,7 +1,10 @@
 #include "eyja_delta.h"
+#ifndef EYJA_DELTA_HOST_TEST
 #include "main.h"
+#endif
 
 #include <stddef.h>
+#include <string.h>
 
 enum {
     WIDTH = 240,
@@ -20,6 +23,10 @@ enum {
     PALETTE_ENTRIES = 256,
     LEGACY_CLIP_COUNT = 12,
     GRAPH_VERSION = 3,
+    VIDEO_VERSION = 4,
+    VIDEO_MIN_FPS = 1,
+    VIDEO_MAX_FPS = 60,
+    VIDEO_LOOP_SEAMLESS = 1,
     GRAPH_CLIP_COUNT = 2 * EYJA_DELTA_CLASS_COUNT,
     GRAPH_WALK = 1,
     GRAPH_FIRST_SPELL = 5,
@@ -44,6 +51,9 @@ enum {
 #define FLASH_DMA_CLEAR (DMA_FLAG_ADD(DMA_FLAG_G, FLASH_RX) | DMA_FLAG_ADD(DMA_FLAG_G, FLASH_TX))
 #define BATCH_LZ4_FLAG UINT16_C(0x8000)
 #define KEY_FLAG UINT32_C(0x80000000)
+#define PALETTE_FLAG UINT32_C(0x40000000)
+#define COMPRESSED_KEY_FLAG UINT32_C(0x20000000)
+#define FRAME_FLAGS_MASK (KEY_FLAG | PALETTE_FLAG | COMPRESSED_KEY_FLAG)
 
 typedef struct {
     uint32_t table;
@@ -66,14 +76,21 @@ static uint32_t package_size;
 static uint32_t palette_count;
 static uint32_t package_fps;
 static uint32_t package_version;
+static uint32_t video_flags;
+static uint32_t video_data_start;
+static uint32_t video_header_colors;
+#ifndef EYJA_DELTA_HOST_TEST
 static uint8_t flash_dummy = 0xFFU;
 static uint8_t flash_pending;
+#endif
 
 volatile EyjaDeltaStats eyja_delta_stats;
 
 _Static_assert(PACKED_BYTES == 1620 && BATCH_COUNT == 40, "Unexpected delta batch size");
 _Static_assert(sizeof(packed) + sizeof(lcd_rows) + sizeof(palette) +
-               sizeof(block_table) + sizeof(clips) <= 5120, "Delta buffers exceed RAM budget");
+               sizeof(block_table) + sizeof(clips) + sizeof(video_flags) +
+               sizeof(video_data_start) + sizeof(video_header_colors) <= 5120,
+               "Delta buffers exceed RAM budget");
 
 static uint32_t read_u32(const uint8_t *bytes)
 {
@@ -87,10 +104,15 @@ static uint16_t block_entry(unsigned block)
     return (uint16_t)(bytes[0] | (uint16_t)bytes[1] << 8);
 }
 
+static int uses_run_batches(void)
+{
+    return package_version == GRAPH_VERSION || package_version == VIDEO_VERSION;
+}
+
 static uint16_t block_size(unsigned block)
 {
     uint16_t entry = block_entry(block);
-    return package_version == GRAPH_VERSION ? entry & ~BATCH_LZ4_FLAG : entry;
+    return uses_run_batches() ? entry & ~BATCH_LZ4_FLAG : entry;
 }
 
 /* Return the raw length, or zero on a truncated or out-of-bounds block. */
@@ -161,7 +183,13 @@ static int period_init(FramePeriod *period, const Clip *clip, uint32_t tick_hz,
 
     if (clip->frames < 2U || ticks_per_us == 0U || tick_hz % 1000000U != 0U)
         return 0;
-    if (clip->duration_us != 0U) {
+    if (package_version == VIDEO_VERSION) {
+        if (fps < VIDEO_MIN_FPS || fps > VIDEO_MAX_FPS)
+            return 0;
+        period->divisor = fps;
+        period->base = tick_hz / fps;
+        period->remainder = tick_hz % fps;
+    } else if (clip->duration_us != 0U) {
         uint32_t ticks;
         if (fps != TIMED_FPS || clip->duration_us > UINT32_MAX / ticks_per_us)
             return 0;
@@ -194,6 +222,7 @@ static uint32_t period_next(FramePeriod *period)
     return ticks;
 }
 
+#ifndef EYJA_DELTA_HOST_TEST
 static void spi_prescale_4(uint32_t spi)
 {
     spi_disable(spi);
@@ -329,6 +358,12 @@ static int flash_read(uint32_t offset, void *destination, uint16_t length)
     return flash_start(offset, destination, length) == 0 && flash_wait() == 0 ? 0 : -1;
 }
 
+static uint32_t frame_tick(void)
+{
+    return SysTick->VAL;
+}
+#endif
+
 static uint32_t directory_end(void)
 {
     return CLIP_OFFSET + clip_count * CLIP_BYTES;
@@ -351,6 +386,31 @@ static EyjaDeltaStatus read_frame(unsigned action, uint32_t frame, Frame *record
         return EYJA_DELTA_FLASH_IO;
     record->offset = read_u32(bytes);
     record->length_flags = read_u32(bytes + 4);
+    if (package_version == VIDEO_VERSION) {
+        uint32_t flags = record->length_flags & FRAME_FLAGS_MASK;
+        uint32_t palette_bytes = (flags & PALETTE_FLAG) != 0U ? sizeof(palette) : 0U;
+
+        size = record->length_flags & ~FRAME_FLAGS_MASK;
+        if ((flags & KEY_FLAG) != 0U) {
+            if ((flags & COMPRESSED_KEY_FLAG) != 0U) {
+                if (size < palette_bytes + BLOCK_TABLE_BYTES + BATCH_COUNT ||
+                    size > palette_bytes + BLOCK_TABLE_BYTES + BATCH_COUNT * STORED_BYTES)
+                    return EYJA_DELTA_BAD_FRAME;
+            } else if (size != palette_bytes + KEY_BYTES) {
+                return EYJA_DELTA_BAD_FRAME;
+            }
+        } else {
+            if (flags != 0U || frame == 0U ||
+                (size != 0U && (size < BLOCK_TABLE_BYTES ||
+                                size > BLOCK_TABLE_BYTES + BATCH_COUNT * STORED_BYTES)))
+                return EYJA_DELTA_BAD_FRAME;
+            if (size == 0U && record->offset == 0U)
+                return EYJA_DELTA_OK;
+        }
+        return record->offset >= video_data_start && package_span(record->offset, size)
+             ? EYJA_DELTA_OK : EYJA_DELTA_BAD_FRAME;
+    }
+
     size = record->length_flags & ~KEY_FLAG;
     if (frame == 0U) {
         if (record->length_flags != (KEY_FLAG | KEY_BYTES))
@@ -367,12 +427,41 @@ static EyjaDeltaStatus read_frame(unsigned action, uint32_t frame, Frame *record
     return package_span(record->offset, size) ? EYJA_DELTA_OK : EYJA_DELTA_BAD_FRAME;
 }
 
+/* The v4 payload CRC covers the initial palette through the end of the package. */
+static EyjaDeltaStatus verify_video_crc(uint32_t expected)
+{
+    static const uint32_t nibble[16] = {
+        0x00000000U, 0x1DB71064U, 0x3B6E20C8U, 0x26D930ACU,
+        0x76DC4190U, 0x6B6B51F4U, 0x4DB26158U, 0x5005713CU,
+        0xEDB88320U, 0xF00F9344U, 0xD6D6A3E8U, 0xCB61B38CU,
+        0x9B64C2B0U, 0x86D3D2D4U, 0xA00AE278U, 0xBDBDF21CU
+    };
+    uint32_t crc = UINT32_MAX;
+    uint32_t offset = PALETTE_OFFSET;
+
+    while (offset < package_size) {
+        uint32_t size = package_size - offset;
+        if (size > sizeof(packed[0]))
+            size = sizeof(packed[0]);
+        if (flash_read(offset, packed[0], (uint16_t)size) != 0)
+            return EYJA_DELTA_FLASH_IO;
+        for (unsigned i = 0; i < size; i++) {
+            crc ^= packed[0][i];
+            crc = (crc >> 4) ^ nibble[crc & 15U];
+            crc = (crc >> 4) ^ nibble[crc & 15U];
+        }
+        offset += size;
+    }
+    return (crc ^ UINT32_MAX) == expected ? EYJA_DELTA_OK : EYJA_DELTA_BAD_PACKAGE;
+}
+
 static EyjaDeltaStatus load_package(void)
 {
     uint8_t bytes[HEADER_BYTES];
     uint32_t id;
     uint32_t count;
-    uint32_t version, fps;
+    uint32_t version, fps, flags;
+    int video;
     uint32_t seen = 0;
     unsigned i;
 
@@ -386,15 +475,20 @@ static EyjaDeltaStatus load_package(void)
     count = read_u32(bytes + 28);
     version = read_u32(bytes + 8);
     fps = read_u32(bytes + 20);
+    flags = read_u32(bytes + 52);
+    video = version == VIDEO_VERSION;
     if (memcmp(bytes, "EYJADLT1", 8) != 0 ||
         !((version == 1U && fps == LEGACY_FPS) ||
-          ((version == 2U || version == GRAPH_VERSION) && fps == TIMED_FPS)) ||
+          ((version == 2U || version == GRAPH_VERSION) && fps == TIMED_FPS) ||
+          (video && fps >= VIDEO_MIN_FPS && fps <= VIDEO_MAX_FPS)) ||
         read_u32(bytes + 12) != WIDTH || read_u32(bytes + 16) != HEIGHT ||
         read_u32(bytes + 24) != BATCH_ROWS ||
-        (version == GRAPH_VERSION ? count != GRAPH_CLIP_COUNT :
+        (video ? (count == 0U || count > MAX_CLIP_COUNT) :
+         version == GRAPH_VERSION ? count != GRAPH_CLIP_COUNT :
          (count != LEGACY_CLIP_COUNT && count != MAX_CLIP_COUNT)) ||
         read_u32(bytes + 36) != PALETTE_OFFSET || read_u32(bytes + 40) != CLIP_OFFSET ||
-        (read_u32(bytes + 52) | read_u32(bytes + 56) | read_u32(bytes + 60)) != 0U)
+        (video ? (flags & ~(uint32_t)VIDEO_LOOP_SEAMLESS) != 0U : flags != 0U) ||
+        (read_u32(bytes + 56) | read_u32(bytes + 60)) != 0U)
         return EYJA_DELTA_BAD_PACKAGE;
 
     clip_count = count;
@@ -406,8 +500,10 @@ static EyjaDeltaStatus load_package(void)
         package_size < directory_end() || package_size > FLASH_CAPACITY - EYJA_DELTA_FLASH_BASE)
         return EYJA_DELTA_BAD_PACKAGE;
     eyja_delta_stats.package_bytes = package_size;
-    /* The uploader verifies every written byte; boot checks headers and bounds. */
     eyja_delta_stats.payload_crc32 = read_u32(bytes + 48);
+    video_flags = flags;
+    video_data_start = directory_end();
+    video_header_colors = palette_count;
 
     /* The project's Cortex-M23 target is little endian, like the RGB565 palette. */
     if (flash_read(PALETTE_OFFSET, palette, sizeof(palette)) != 0)
@@ -428,19 +524,33 @@ static EyjaDeltaStatus load_package(void)
             unsigned action_class = action % EYJA_DELTA_CLASS_COUNT;
             if (table != 0U || duration_us != 0U || action_class <= GRAPH_WALK)
                 return EYJA_DELTA_BAD_PACKAGE;
+            clips[action] = (Clip){0};
             continue;
         }
         if (frames < 2U || frames > package_size / FRAME_BYTES ||
             !package_span(table, frames * FRAME_BYTES) ||
-            (version == 1U ? duration_us != 0U : duration_us == 0U) ||
+            (!video && (version == 1U ? duration_us != 0U : duration_us == 0U)) ||
             (version == GRAPH_VERSION &&
              (frames > GRAPH_MAX_FRAMES || duration_us != (frames - 1U) * GRAPH_PERIOD_US)))
             return EYJA_DELTA_BAD_PACKAGE;
+        if (video) {
+            uint64_t duration = (uint64_t)frames * 1000000U / fps;
+            uint32_t end = table + frames * FRAME_BYTES;
+            if (duration_us != (duration > UINT32_MAX ? 0U : (uint32_t)duration))
+                return EYJA_DELTA_BAD_PACKAGE;
+            for (unsigned j = 0; j < clip_count; j++) {
+                if (j != action && (seen & (1U << j)) != 0U &&
+                    table < clips[j].table + clips[j].frames * FRAME_BYTES && clips[j].table < end)
+                    return EYJA_DELTA_BAD_PACKAGE;
+            }
+            if (end > video_data_start)
+                video_data_start = end;
+        }
         clips[action] = (Clip){table, frames, duration_us};
         if (!period_init(&period, &clips[action], SystemCoreClock / 8U, fps))
             return EYJA_DELTA_BAD_PACKAGE;
     }
-    if (version != GRAPH_VERSION &&
+    if (!video && version != GRAPH_VERSION &&
         (clips[0].frames != 4U * fps + 1U ||
          (version == 2U && clips[0].duration_us != 4000000U)))
         return EYJA_DELTA_BAD_PACKAGE;
@@ -453,7 +563,7 @@ static EyjaDeltaStatus load_package(void)
         if (result != EYJA_DELTA_OK)
             return result;
     }
-    return EYJA_DELTA_OK;
+    return video ? verify_video_crc(eyja_delta_stats.payload_crc32) : EYJA_DELTA_OK;
 }
 
 static EyjaDeltaStatus key_batch(const uint8_t *indices, unsigned *slot)
@@ -534,7 +644,7 @@ static EyjaDeltaStatus run_batch(const uint8_t *packet, unsigned length,
     unsigned y;
 
     for (y = 0; y < BATCH_ROWS; y++) {
-        unsigned runs;
+        unsigned runs, previous_end = 0;
         if (packet == end)
             return EYJA_DELTA_BAD_FRAME;
         rows[y] = packet;
@@ -545,8 +655,10 @@ static EyjaDeltaStatus run_batch(const uint8_t *packet, unsigned length,
                 return EYJA_DELTA_BAD_FRAME;
             x = *packet++;
             width = *packet++;
-            if (width == 0U || x + width > WIDTH || end - packet < (ptrdiff_t)width)
+            if (width == 0U || x + width > WIDTH || end - packet < (ptrdiff_t)width ||
+                (package_version == VIDEO_VERSION && x < previous_end))
                 return EYJA_DELTA_BAD_FRAME;
+            previous_end = x + width;
             packet += width;
         }
     }
@@ -618,24 +730,35 @@ static EyjaDeltaStatus draw_frame(const Frame *frame)
     uint16_t length;
     EyjaDeltaStatus result = EYJA_DELTA_OK;
     int key = (frame->length_flags & KEY_FLAG) != 0U;
+    int runs = uses_run_batches();
+    uint32_t size = frame->length_flags & (package_version == VIDEO_VERSION ? ~FRAME_FLAGS_MASK : ~KEY_FLAG);
+    int table = !key || (package_version == VIDEO_VERSION &&
+                         (frame->length_flags & COMPRESSED_KEY_FLAG) != 0U);
 
-    if (!key) {
+    if (size == 0U)
+        return EYJA_DELTA_OK;
+    if (package_version == VIDEO_VERSION && (frame->length_flags & PALETTE_FLAG) != 0U) {
+        if (flash_read(position, palette, sizeof(palette)) != 0)
+            return EYJA_DELTA_FLASH_IO;
+        position += sizeof(palette);
+        size -= sizeof(palette);
+        palette_count = PALETTE_ENTRIES;
+    }
+    if (table) {
         uint32_t total = BLOCK_TABLE_BYTES;
-        if (frame->length_flags == 0U)
-            return EYJA_DELTA_OK;
         if (flash_read(position, block_table, sizeof(block_table)) != 0)
             return EYJA_DELTA_FLASH_IO;
         for (batch = 0; batch < BATCH_COUNT; batch++) {
-            unsigned size = block_size(batch);
-            int compressed = package_version == GRAPH_VERSION &&
-                             (block_entry(batch) & BATCH_LZ4_FLAG) != 0U;
-            unsigned minimum = package_version == GRAPH_VERSION ? BATCH_ROWS : BITMAP_BYTES + 1U;
-            if (compressed ? size == 0U || size > STORED_BYTES :
-                size != 0U && (size < minimum || size > PACKED_BYTES))
+            unsigned stored = block_size(batch);
+            int compressed = runs && (block_entry(batch) & BATCH_LZ4_FLAG) != 0U;
+            unsigned minimum = runs ? BATCH_ROWS : BITMAP_BYTES + 1U;
+            if (compressed ? stored == 0U || stored > STORED_BYTES :
+                key ? stored != BATCH_PIXELS :
+                stored != 0U && (stored < minimum || stored > PACKED_BYTES))
                 return EYJA_DELTA_BAD_FRAME;
-            total += size;
+            total += stored;
         }
-        if (total != frame->length_flags)
+        if (total != size)
             return EYJA_DELTA_BAD_FRAME;
         position += BLOCK_TABLE_BYTES;
     }
@@ -645,7 +768,7 @@ static EyjaDeltaStatus draw_frame(const Frame *frame)
         return EYJA_DELTA_OK;
     if (LCD_RunPrepare() == ERROR)
         return EYJA_DELTA_LCD_IO;
-    length = key ? BATCH_PIXELS : block_size(batch);
+    length = table ? block_size(batch) : BATCH_PIXELS;
     if (flash_start(position, packed[0], length) != 0)
         return EYJA_DELTA_FLASH_IO;
     position += length;
@@ -661,10 +784,10 @@ static EyjaDeltaStatus draw_frame(const Frame *frame)
             result = EYJA_DELTA_FLASH_IO;
             break;
         }
-        if (!key && package_version == GRAPH_VERSION &&
+        if (table && runs &&
             (block_entry(batch) & BATCH_LZ4_FLAG) != 0U) {
             packet_length = unpack_batch(packet, length, packed[next_slot]);
-            if (packet_length < BATCH_ROWS) {
+            if (key ? packet_length != BATCH_PIXELS : packet_length < BATCH_ROWS) {
                 result = EYJA_DELTA_BAD_FRAME;
                 break;
             }
@@ -674,7 +797,7 @@ static EyjaDeltaStatus draw_frame(const Frame *frame)
         }
         next = next_batch(batch + 1U, key);
         if (next < BATCH_COUNT) {
-            next_length = key ? BATCH_PIXELS : block_size(next);
+            next_length = table ? block_size(next) : BATCH_PIXELS;
             if (flash_start(position, packed[next_slot], next_length) != 0) {
                 result = EYJA_DELTA_FLASH_IO;
                 break;
@@ -683,11 +806,11 @@ static EyjaDeltaStatus draw_frame(const Frame *frame)
         }
 
         if (key)
-            result = key_batch(packed[packed_slot], &line_slot);
-        else if (package_version == GRAPH_VERSION)
+            result = key_batch(packet, &line_slot);
+        else if (runs)
             result = run_batch(packet, packet_length, batch * BATCH_ROWS, &line_slot);
         else
-            result = delta_batch(packed[packed_slot], length, batch * BATCH_ROWS, &line_slot);
+            result = delta_batch(packet, packet_length, batch * BATCH_ROWS, &line_slot);
         if (next == BATCH_COUNT)
             break;
         batch = next;
@@ -714,24 +837,64 @@ static uint32_t elapsed(uint32_t start, uint32_t now)
     return (start - now) & SysTick_LOAD_RELOAD_Msk;
 }
 
+static void finish_timed_frame(FrameClock *clock, uint32_t period, uint32_t start,
+                               unsigned action_class)
+{
+    uint32_t now = frame_tick();
+    uint32_t drawn_time = elapsed(start, now) / (clock->tick_hz / 1000000U);
+    uint32_t duration = elapsed(clock->scheduled, now);
+    int graph = action_class < EYJA_DELTA_CLASS_COUNT;
+
+    eyja_delta_stats.frame_us = drawn_time;
+    eyja_delta_stats.frames++;
+    if (graph) {
+        eyja_delta_stats.class_frames[action_class]++;
+        if (drawn_time > eyja_delta_stats.class_peak_frame_us[action_class])
+            eyja_delta_stats.class_peak_frame_us[action_class] = drawn_time;
+    }
+    if (drawn_time > eyja_delta_stats.peak_frame_us)
+        eyja_delta_stats.peak_frame_us = drawn_time;
+
+    if (duration > period) {
+        eyja_delta_stats.deadline_misses++;
+        if (graph)
+            eyja_delta_stats.class_deadline_misses[action_class]++;
+        /* A missed deadline never skips a delta the next frame depends on. */
+        clock->scheduled = now;
+    } else {
+        while (duration < period) {
+            now = frame_tick();
+            duration = elapsed(clock->scheduled, now);
+        }
+        clock->scheduled = (clock->scheduled - period) & SysTick_LOAD_RELOAD_Msk;
+    }
+
+    clock->sample_frames++;
+    clock->sample_ticks += elapsed(clock->last_sample, now);
+    clock->last_sample = now;
+    if (clock->sample_ticks >= clock->tick_hz) {
+        uint32_t ms = clock->sample_ticks / (clock->tick_hz / 1000U);
+        eyja_delta_stats.fps_x100 = (clock->sample_frames * 100000U + ms / 2U) / ms;
+        clock->sample_ticks = 0;
+        clock->sample_frames = 0;
+    }
+}
+
 static EyjaDeltaStatus play_clip(unsigned action, FrameClock *clock)
 {
-    uint32_t frame;
-    unsigned action_class = action % EYJA_DELTA_CLASS_COUNT;
-    int graph = package_version == GRAPH_VERSION;
+    unsigned action_class = package_version == GRAPH_VERSION ?
+                            action % EYJA_DELTA_CLASS_COUNT : EYJA_DELTA_CLASS_COUNT;
     FramePeriod periods;
-    uint32_t ticks_per_us = clock->tick_hz / 1000000U;
 
     if (action >= clip_count ||
         !period_init(&periods, &clips[action], clock->tick_hz, package_fps))
         return EYJA_DELTA_BAD_PACKAGE;
 
     /* The preceding clip has already drawn this clip's canonical frame 0. */
-    for (frame = 1; frame < clips[action].frames; frame++) {
+    for (uint32_t frame = 1; frame < clips[action].frames; frame++) {
         uint32_t period = period_next(&periods);
+        uint32_t start = frame_tick();
         Frame entry;
-        uint32_t start = SysTick->VAL;
-        uint32_t now, duration, drawn_time;
         EyjaDeltaStatus result;
 
         eyja_delta_stats.clip = action;
@@ -741,45 +904,59 @@ static EyjaDeltaStatus play_clip(unsigned action, FrameClock *clock)
             result = draw_frame(&entry);
         if (result != EYJA_DELTA_OK)
             return result;
+        finish_timed_frame(clock, period, start, action_class);
+    }
+    return EYJA_DELTA_OK;
+}
 
-        now = SysTick->VAL;
-        drawn_time = elapsed(start, now) / ticks_per_us;
-        eyja_delta_stats.frame_us = drawn_time;
-        eyja_delta_stats.frames++;
-        if (graph) {
-            eyja_delta_stats.class_frames[action_class]++;
-            if (drawn_time > eyja_delta_stats.class_peak_frame_us[action_class])
-                eyja_delta_stats.class_peak_frame_us[action_class] = drawn_time;
-        }
-        if (drawn_time > eyja_delta_stats.peak_frame_us)
-            eyja_delta_stats.peak_frame_us = drawn_time;
+static EyjaDeltaStatus play_video_cycle(FrameClock *clock, FramePeriod *periods, int skip_first)
+{
+    for (unsigned action = 0; action < clip_count; action++) {
+        for (uint32_t frame = 0; frame < clips[action].frames; frame++) {
+            uint32_t period = period_next(periods);
+            uint32_t start = frame_tick();
 
-        duration = elapsed(clock->scheduled, now);
-        if (duration > period) {
-            eyja_delta_stats.deadline_misses++;
-            if (graph)
-                eyja_delta_stats.class_deadline_misses[action_class]++;
-            /* A missed deadline never skips a delta the next frame depends on. */
-            clock->scheduled = now;
-        } else {
-            while (duration < period) {
-                now = SysTick->VAL;
-                duration = elapsed(clock->scheduled, now);
+            eyja_delta_stats.clip = action;
+            eyja_delta_stats.frame = frame;
+            if (!skip_first) {
+                Frame entry;
+                EyjaDeltaStatus result = read_frame(action, frame, &entry);
+                if (result != EYJA_DELTA_OK)
+                    return result;
+                if (action == 0U && frame == 0U && (entry.length_flags & PALETTE_FLAG) == 0U) {
+                    if (flash_read(PALETTE_OFFSET, palette, sizeof(palette)) != 0)
+                        return EYJA_DELTA_FLASH_IO;
+                    palette_count = video_header_colors;
+                }
+                result = draw_frame(&entry);
+                if (result != EYJA_DELTA_OK)
+                    return result;
             }
-            clock->scheduled = (clock->scheduled - period) & SysTick_LOAD_RELOAD_Msk;
-        }
-
-        clock->sample_frames++;
-        clock->sample_ticks += elapsed(clock->last_sample, now);
-        clock->last_sample = now;
-        if (clock->sample_ticks >= clock->tick_hz) {
-            uint32_t ms = clock->sample_ticks / (clock->tick_hz / 1000U);
-            eyja_delta_stats.fps_x100 = (clock->sample_frames * 100000U + ms / 2U) / ms;
-            clock->sample_ticks = 0;
-            clock->sample_frames = 0;
+            /* The boot anchor or seamless tail is already visible for this slot. */
+            skip_first = 0;
+            finish_timed_frame(clock, period, start, EYJA_DELTA_CLASS_COUNT);
         }
     }
     return EYJA_DELTA_OK;
+}
+
+#ifndef EYJA_DELTA_HOST_TEST
+static EyjaDeltaStatus play_video(FrameClock *clock)
+{
+    FramePeriod periods;
+    EyjaDeltaStatus result;
+    int skip_first = 1;
+    uint32_t initial_colors = palette_count;
+
+    if (!period_init(&periods, &clips[0], clock->tick_hz, package_fps))
+        return EYJA_DELTA_BAD_PACKAGE;
+    do {
+        result = play_video_cycle(clock, &periods, skip_first);
+        skip_first = (video_flags & VIDEO_LOOP_SEAMLESS) != 0U;
+        if (skip_first)
+            palette_count = initial_colors;
+    } while (result == EYJA_DELTA_OK);
+    return result;
 }
 
 static void show_error(EyjaDeltaStatus status)
@@ -1067,3 +1244,4 @@ void EyjaDelta_Run(void)
         __WFI();
     }
 }
+#endif

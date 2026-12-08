@@ -4,7 +4,9 @@
 
 内置演示可直接编辑和导出。也可导入自己的透明 PNG 序列 ZIP，含 `idle/`、`walk/`，可选 `gesture/`。每个动作内按编号排序，建议所有帧使用相同画布和原点。可替换背景，调整源帧率、步速、站位和转身停留。
 
-导出时可下载 `pet.bin`、`pet.json` 校验报告和配套 `patrol-128mhz.hex`。外闪预览从 BIN 重新解码，以 240 × 240、40 FPS 播放。电脑端的帧率检查与小板实测是两个独立步骤。已保存工程在 `studio-projects/`，生成的预览和外闪包在 `firmware/output/studio/`。
+桌宠模式导出 `pet.bin`，外闪预览以 240 × 240、40 FPS 播放。选择「纯视频循环」可以导入浏览器支持的 MP4、WebM，或 GIF 等动图和 PNG 序列 ZIP。选好片段、构图和帧率后导出 `video.bin`，在「外闪解码」查看包内画面和速度。视频模式默认 24 FPS，保存工程时会保留原始文件。
+
+两种模式都可下载 JSON 校验报告和配套的 `patrol-128mhz.hex`。已保存工程在 `studio-projects/`，生成的预览和外闪包在 `firmware/output/studio/`。
 
 [烧录步骤与配对说明](https://github.com/Rafael-Ikaros/little-screen-pets#烧录)适用于需要上板的用户。包内附写入脚本和 RAM 服务文件，实际写入时需另行准备 pyOCD 和调试器。
 
